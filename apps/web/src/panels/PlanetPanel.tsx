@@ -3,6 +3,7 @@ import {
   CELL_COUNTS, KIND_LABELS, MAX_IMAGES, MAX_LAYERS, MAX_SEA, PRESET_NAMES, applyPreset, imageKindFor, insertLayer, moveLayer,
   removeLayer, rerollSeed, type Body, type Layer, type SkyFacts,
 } from '@fantasim/core';
+import { HistorySection } from '../history/HistorySection';
 import { SkySection } from './SkySection';
 import { LAYER_KINDS, LayerCard } from './LayerCard';
 import { NameInput, Section, Segmented, Slider, WholeNumberInput, pct, signed } from './controls';
@@ -100,6 +101,8 @@ export function PlanetPanel(props: {
           <Slider label="Temperature" value={b.temp} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ temp: v }, 'temp')} />
           <Slider label="Rainfall" value={b.wet} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ wet: v }, 'wet')} />
         </Section>
+
+        <HistorySection body={b} advanced={advanced} onChange={props.onChange} />
 
         {props.facts && (
           <SkySection body={b} parentName={props.parentName} facts={props.facts} onChange={props.onChange} onUniverse={props.onUniverse} />

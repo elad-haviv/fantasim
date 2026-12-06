@@ -18,7 +18,7 @@ precision highp float;precision highp int;
 const int ML=${MAX_LAYERS};const float BEND=${DISTORT_REACH.toFixed(4)};
 uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ,uStyle,uCloud,uOne;uniform mat3 uRot;
 uniform vec4 uA[ML],uB[ML],uC[ML],uD[ML],uE[ML],uK1[ML],uK2[ML],uK3[ML];uniform int uNC;uniform sampler2D uImg0,uImg1,uImg2,uImg3;uniform float uSeed,uSea,uCurve,uTemp,uWet,uTilt,uOvA;uniform vec2 uRB;
-uniform sampler2D uCell;uniform vec3 uPal[16];
+uniform sampler2D uCell,uIds,uData;uniform vec3 uPal[16];
 out vec4 o;
 uint h3(ivec3 p,uint s){uint h=uint(p.x)*0x8da6b343u^uint(p.y)*0xd8163841u^uint(p.z)*0xcb1ab31fu^(s*0x9e3779b9u);h^=h>>15;h*=0x2c1b3c6du;h^=h>>12;h*=0x297a2d39u;h^=h>>15;return h;}
 vec3 hv(uint h){return vec3(float(h&1023u),float((h>>10)&1023u),float((h>>20)&1023u))/1023.;}
@@ -96,6 +96,12 @@ vec3 paint(vec3 col,vec3 p,float px,float h,float e,float t,float m,float shd){v
   else if(bm==1)k=col*k;else if(bm==2)k=1.-(1.-col)*(1.-k);else k=mix(2.*col*k,1.-2.*(1.-col)*(1.-k),step(.5,col));
   col=mix(col,k,op*c.a);}
  return col;}
+// What this year's history says about the cell under a point of the sphere. uIds holds the number of the cell under
+// each texel of an equirectangular map (three bytes, low first) and uData one texel for each cell, 256 to a row.
+// Plain fetches, no filtering and no loops: it is read a handful of times for a pixel.
+vec4 cdat(vec3 v,vec2 w){v=normalize(v);vec2 uv=vec2(atan(v.y,v.x)/(2.*PI)+.5,.5-asin(clamp(v.z,-1.,1.))/PI)+w;ivec2 sz=textureSize(uIds,0);
+ vec4 c=texelFetch(uIds,ivec2(min(int(fract(uv.x)*float(sz.x)),sz.x-1),clamp(int(uv.y*float(sz.y)),0,sz.y-1)),0);
+ int id=int(c.r*255.+.5)+int(c.g*255.+.5)*256+int(c.b*255.+.5)*65536;return texelFetch(uData,ivec2(id&255,id>>8),0);}
 float elev(float h){float c=h-uSea;return c>0.?pow(clamp(c/max(1.-uSea,.02),0.,1.),uCurve):c/max(uSea,.05);}
 float tempF(vec3 p,float e){return clamp(1.03-pow(abs(p.z),1.3)*(1.3-uTilt*.45)-max(e,0.)*.55+uTemp+gn(p*3.+9.,91u)*.07,0.,1.);}
 float moistF(vec3 p,float px){float n=fb(p*2.3+5.,5,.5,2.,uint(uSeed)+77u,2.3*px,1)*1.6*.5+.5;float lat=asin(clamp(p.z,-1.,1.));float band=.5+.4*cos(lat*6.);return clamp(mix(n,band,.4)+uWet,0.,1.);}
@@ -188,9 +194,10 @@ void main(){
  // data overlays
  float a=uOvA;vec3 oc=col;bool has=false;
  if(uOv==1){oc=land?ramp(e,vec3(.42,.62,.36),vec3(.85,.80,.50),vec3(.62,.42,.28),vec3(1.)):mix(vec3(.62,.80,.90),vec3(.12,.24,.50),smoothstep(0.,.7,-e));has=true;}
- else if(uOv==2){
-  // biomes come from the cells the worker computed; a little warp keeps cell edges from reading as polygons
-  vec2 uv=vec2(lon/(2.*PI)+.5,.5-lat/PI)+vec2(gn(p*55.,61u),gn(p*55.+9.,62u))*.0018;
+ // what is known per cell comes from the cells the worker computed; a little warp keeps cell edges from reading as polygons
+ vec2 wp=vec2(0.);if(uOv==2||uOv>=4)wp=vec2(gn(p*55.,61u),gn(p*55.+9.,62u))*.0018;
+ if(uOv==2){
+  vec2 uv=vec2(lon/(2.*PI)+.5,.5-lat/PI)+wp;
   int id=int(texture(uCell,uv).r*255.+.5);
   // The cells are far coarser than the inked coast, so the overlay keeps to the coast as drawn: where this pixel is
   // sea it is painted as sea, and where it is land that the cell calls sea it gets the biome of its own climate
@@ -200,6 +207,15 @@ void main(){
   oc=uPal[clamp(id,0,15)];has=true;}
  else if(uOv==3){oc=land?ramp(m,vec3(.86,.74,.48),vec3(.80,.85,.58),vec3(.38,.68,.62),vec3(.14,.30,.62)):mix(vec3(.66,.83,.92),vec3(.10,.22,.48),smoothstep(0.,.7,-e));has=true;}
  if(has)col=mix(col,oc*(land?(.7+.35*sh):1.),a);
+ // History overlays, from the year's texel for the cell. They keep to the coast as drawn: 4 and 5 leave the sea alone.
+ // 4 is who owns the land (states, cultures, faiths): a tinted fill, and a darker line of the owner's own colour
+ // along its edge, found by reading the cells a pixel and a half away on each side. Alpha there is a tag for the owner.
+ // 5 and 6 are measures (people, wild life, resources): the colour is laid on as strongly as its alpha says.
+ if(uOv==4){if(land){vec4 d0=cdat(p,wp);if(d0.a>0.){vec3 ex=ddx*1.5,ey=ddy*1.5;
+   vec4 d1=cdat(p+ex,wp),d2=cdat(p-ex,wp),d3=cdat(p+ey,wp),d4=cdat(p-ey,wp);
+   float bd=step(.002,max(max(distance(d1,d0),distance(d2,d0)),max(distance(d3,d0),distance(d4,d0))));
+   col=mix(col,d0.rgb*(.8+.25*sh),a*.62);col=mix(col,d0.rgb*.5,bd*min(1.,a*1.4)*rim);}}}
+ else if(uOv>=5){if(land||uOv==6){vec4 d0=cdat(p,wp);col=mix(col,d0.rgb*(land?(.75+.3*sh):1.),a*d0.a);}}
  if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3*rim);}
  // coastline: one crisp ink line at any zoom, because it is the zero-crossing of the height function itself
  // In the satellite style it is a faint dark blue edge, and cloud hides it.

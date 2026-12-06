@@ -9,12 +9,32 @@ import {
 import { BIOMES, nearestCell, type Terrain } from '@fantasim/terrain';
 import { EMPTY_SCENE, drawMarks, findAt, type Draft, type Scene, type Tool } from './marks/draw';
 import { rotatePoints, setPoints } from './marks/move';
+import type { YearView } from '@fantasim/sim';
+import { DATA_W, dataHeight } from './history/cellData';
+import { EMPTY_HISTORY_SCENE, drawHistory, historyAt, type HistoryScene } from './history/drawHistory';
 
 export interface HoverInfo {
   lon: number;
   lat: number;
   /** Null while the cells are still being built. */
-  cell: { biome: string; elev: number; temp: number; moist: number; river: boolean } | null;
+  cell: { index: number; biome: string; elev: number; temp: number; moist: number; river: boolean } | null;
+}
+
+/** The history's year on the map. */
+export interface MapHistory {
+  /** The world in the current year: its settlements, landmarks and routes are drawn in ink. */
+  view: YearView;
+  /** One RGBA texel for each cell for the overlay on show (see `cellData`), or null when the overlay is not one of the history's. */
+  cells: Uint8Array | null;
+  /** Draw the settlements and landmarks, and the routes between them. */
+  places: boolean;
+  routes: boolean;
+  /** The selected entity's id. */
+  selected: string | null;
+  /** A settlement or landmark was clicked. */
+  onOpenEntity: (id: string) => void;
+  /** An empty spot of the planet was clicked, on this cell. */
+  onCell: (cell: number) => void;
 }
 
 /** Your marks on the map and what the map may do with them. Positions are in degrees. */
@@ -40,6 +60,8 @@ export interface MapProps {
   packed: PackedStack;
   layerCount: number;
   terrain: Terrain | null;
+  /** Null when there is no history to show for these cells. */
+  history: MapHistory | null;
   view: View;
   onView: (v: View) => void;
   style: MapStyle;
@@ -148,6 +170,11 @@ function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: stri
   return drawn;
 }
 
+const LANDMARK_WORDS: Record<string, string> = {
+  peak: 'Mountain', volcano: 'Volcano', 'river-mouth': 'River mouth', sea: 'Sea', desert: 'Desert', forest: 'Forest',
+  battlefield: 'Battlefield', ruin: 'Ruin', 'holy-site': 'Holy site', wonder: 'Wonder',
+};
+
 type Press =
   | { mode: 'pan'; x: number; y: number; sx: number; sy: number; moved: boolean; onMark: boolean }
   | { mode: 'item'; id: string; dx: number; dy: number; sx: number; sy: number; moved: boolean; tag: string }
@@ -172,6 +199,10 @@ export function MapView(props: MapProps) {
   const scene = useRef<Scene>(EMPTY_SCENE);
   /** Where the cursor is on the planet, in degrees. */
   const cursor = useRef<LonLat | null>(null);
+  /** The settlements and landmarks drawn last, and the one under the cursor. */
+  const places = useRef<HistoryScene>(EMPTY_HISTORY_SCENE);
+  const overPlace = useRef<string | null>(null);
+  const [tip, setTip] = useState<{ id: string; x: number; y: number } | null>(null);
 
   useEffect(() => {
     const el = wrap.current!, glc = glCanvas.current!, ink = inkCanvas.current!;
@@ -206,6 +237,7 @@ export function MapView(props: MapProps) {
     let prev = 0;
     let fpsSum = 0, fpsN = 0, fpsAt = 0;
     let cellsShown: Terrain | null = null;
+    let dataShown: Uint8Array | null = null;
     /** While the map moves, the cell mesh is thinned by this much to keep the frame rate. 1 is every edge. */
     let meshThin = 1;
     let lastDt = 0;
@@ -255,10 +287,19 @@ export function MapView(props: MapProps) {
       frame.current = F;
       if (p.terrain && p.terrain !== cellsShown) {
         R.setCells(p.terrain.raster.w, p.terrain.raster.h, p.terrain.raster.data);
+        R.setCellIds(p.terrain.raster.iw, p.terrain.raster.ih, p.terrain.raster.ids);
         cellsShown = p.terrain;
       }
+      // The year's colours for the cells: a small texture, sent again whenever the year or the overlay changes.
+      const cells = p.terrain && p.history ? p.history.cells : null;
+      if (cells && cells !== dataShown) {
+        R.setCellData(DATA_W, dataHeight(p.terrain!.mesh.n), cells);
+        dataShown = cells;
+      }
+      const cellOverlay = p.overlay === 'territory' || p.overlay === 'cellsLand' || p.overlay === 'cellsAll';
+      const overlay = cellOverlay && !cells ? 'none' : p.overlay;
       R.setStack(p.packed);
-      R.draw(F, { style: p.style, clouds: p.clouds, overlay: p.overlay, overlayAlpha: p.overlayAlpha, graticule: p.graticule, contours: p.contours, sharp: !moving });
+      R.draw(F, { style: p.style, clouds: p.clouds, overlay, overlayAlpha: p.overlayAlpha, graticule: p.graticule, contours: p.contours, sharp: !moving });
 
       if (ink.width !== Math.round(w * dpr) || ink.height !== Math.round(h * dpr)) {
         ink.width = Math.round(w * dpr);
@@ -281,6 +322,11 @@ export function MapView(props: MapProps) {
           else if (ms * 2 < 4 && lastDt < 20 && meshThin > 1) meshThin /= 2;
         }
       }
+      const hist = p.terrain ? p.history : null;
+      places.current =
+        hist && hist.places
+          ? drawHistory(ctx, F, hist.view, { zoom: p.view.zoom, style: p.style, selected: hist.selected, hover: overPlace.current, routes: hist.routes, names: true })
+          : EMPTY_HISTORY_SCENE;
       const m = p.marks;
       scene.current = drawMarks(ctx, F, {
         items: visibleAnnotations(m.data),
@@ -362,6 +408,26 @@ export function MapView(props: MapProps) {
   const setCursor = (c: string) => {
     if (wrap.current && wrap.current.style.cursor !== c) wrap.current.style.cursor = c;
   };
+  /** The settlement or landmark under a point of the map. Like the marks, they are picked with the Select tool. */
+  const placeUnder = (x: number, y: number) => (props.history && props.marks.tool === 'select' ? historyAt(places.current, x, y) : null);
+  const setOver = (id: string | null, x = 0, y = 0) => {
+    if (id !== overPlace.current) {
+      overPlace.current = id;
+      dirty.current = true;
+    }
+    setTip((t) => (id === null ? null : t && t.id === id && Math.abs(t.x - x) < 3 && Math.abs(t.y - y) < 3 ? t : { id, x, y }));
+  };
+  const tipFacts = (() => {
+    const v = props.history?.view;
+    if (!tip || !v) return null;
+    const s = v.settlements.find((q) => q.id === tip.id);
+    if (s) {
+      const st = s.state ? v.states.find((q) => q.id === s.state) : null;
+      return { name: s.name, lines: [`${s.rank.charAt(0).toUpperCase()}${s.rank.slice(1)}${s.capital ? ', a capital' : ''} · ${s.pop.toLocaleString('en')} people`, st ? st.name.charAt(0).toUpperCase() + st.name.slice(1) : 'No state'] };
+    }
+    const l = v.landmarks.find((q) => q.id === tip.id);
+    return l ? { name: l.name.charAt(0).toUpperCase() + l.name.slice(1), lines: [LANDMARK_WORDS[l.kind] ?? 'Landmark'] } : null;
+  })();
 
   return (
     <div
@@ -409,6 +475,7 @@ export function MapView(props: MapProps) {
         const pr = press.current;
         if (pr) {
           if (!pr.moved && Math.hypot(x - pr.sx, y - pr.sy) > 3) pr.moved = true;
+          if (pr.moved) setOver(null);
           if (pr.mode === 'pan') {
             const dx = e.clientX - pr.x, dy = e.clientY - pr.y;
             pr.x = e.clientX;
@@ -440,7 +507,9 @@ export function MapView(props: MapProps) {
         if (tool !== 'select') setCursor(p ? 'crosshair' : '');
         else {
           const found = p ? markAt(x, y) : null;
-          setCursor(!found ? '' : found.what === 'item' ? 'pointer' : 'move');
+          const place = p && !found ? placeUnder(x, y) : null;
+          setOver(place, x, y);
+          setCursor(place ? 'pointer' : !found ? '' : found.what === 'item' ? 'pointer' : 'move');
         }
         if (!p) return props.onHover(null);
         const T = props.terrain;
@@ -449,6 +518,7 @@ export function MapView(props: MapProps) {
           const c = nearestCell(T.mesh, p[0], p[1], p[2], Math.min(hoverCell.current, T.mesh.n - 1));
           hoverCell.current = c;
           cell = {
+            index: c,
             biome: BIOMES[T.biome[c]].name,
             elev: T.elev[c],
             temp: T.temp[c],
@@ -468,6 +538,12 @@ export function MapView(props: MapProps) {
         const [x, y] = local(e);
         if (m.tool === 'select') {
           if (!pr.onMark && m.selected) m.onSelect(null);
+          const hist = props.history, T = props.terrain;
+          if (pr.onMark || !hist || !T) return;
+          const place = placeUnder(x, y);
+          if (place) return hist.onOpenEntity(place);
+          const p = unprojectXYZ(F, x, y);
+          if (p) hist.onCell(nearestCell(T.mesh, p[0], p[1], p[2], Math.min(hoverCell.current, T.mesh.n - 1)));
           return;
         }
         const at = placeAt(F, x, y);
@@ -486,6 +562,7 @@ export function MapView(props: MapProps) {
       onPointerLeave={() => {
         cursor.current = null;
         if (props.marks.draft) dirty.current = true;
+        setOver(null);
         props.onHover(null);
       }}
       onWheel={(e) => {
@@ -523,6 +600,14 @@ export function MapView(props: MapProps) {
     >
       <canvas ref={glCanvas} className="map-gl" />
       <canvas ref={inkCanvas} className="map-ink" />
+      {tip && tipFacts && (
+        <div className="place-tip" style={{ left: Math.min(tip.x + 14, (wrap.current?.clientWidth ?? 9999) - 250), top: tip.y + 16 }}>
+          <b>{tipFacts.name}</b>
+          {tipFacts.lines.map((l) => (
+            <span key={l}>{l}</span>
+          ))}
+        </div>
+      )}
       {preparing && <div className="map-wait" role="status">Preparing the map…</div>}
     </div>
   );

@@ -15,7 +15,7 @@ ctx.onmessage = (e) => {
     ctx.postMessage({ id, terrain }, [
       terrain.elev.buffer, terrain.temp.buffer, terrain.moist.buffer, terrain.biome.buffer, terrain.flux.buffer,
       terrain.down.buffer, terrain.rivers.start.buffer, terrain.rivers.xyz.buffer, terrain.rivers.flux.buffer,
-      terrain.raster.data.buffer,
+      terrain.raster.data.buffer, terrain.raster.ids.buffer,
     ]);
   } catch (err) {
     ctx.postMessage({ id, error: err instanceof Error ? err.message : String(err) }, []);

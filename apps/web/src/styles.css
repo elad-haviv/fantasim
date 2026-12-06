@@ -35,7 +35,7 @@ select { padding-right: 6px; }
 input[type='range'] { accent-color: var(--accent); min-height: 32px; margin: 0; }
 input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px; margin: 0; }
 
-.app { display: grid; grid-template-rows: auto 1fr auto; height: 100%; }
+.app { display: grid; grid-template-rows: auto minmax(0, 1fr) auto auto; height: 100%; }
 
 .topbar { display: flex; align-items: center; gap: 10px; padding: 8px 14px; background: var(--paper-2); border-bottom: 1px solid var(--line); }
 .wordmark { font: 600 22px/1 var(--serif); letter-spacing: 0.02em; margin-right: 6px; }
@@ -282,7 +282,89 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .mark-list .glyph { display: grid; place-items: center; }
 .empty b { color: var(--ink); }
 
+/* Workspaces. The map stays in the page while another workspace fills the screen. */
+.main[hidden] { display: none; }
+.narrative-slot { min-height: 0; overflow: auto; background: var(--paper); }
+
+/* The time bar: one row along the bottom, above the status bar, in every workspace. */
+.timebar { background: var(--paper-2); border-top: 1px solid var(--line-2); padding: 6px 14px; min-width: 0; }
+.timebar.idle { display: flex; align-items: center; gap: 12px; min-height: 48px; }
+.timebar-note { color: var(--grey); font-size: 14.5px; min-width: 0; }
+.timebar-note.stale, .timebar-stale span { color: #8a2a1c; }
+.timebar-stale { display: flex; align-items: center; gap: 12px; padding: 0 0 6px; font-size: 14.5px; }
+.timebar-stale button, .timebar.idle button { min-height: 32px; flex: none; }
+.timebar-row { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.timebar-play { display: inline-flex; flex: none; border: 1px solid var(--line-2); border-radius: 7px; overflow: hidden; background: var(--card); }
+.tb { display: grid; place-items: center; width: 38px; min-height: 34px; padding: 0; border: 0; border-radius: 0; border-right: 1px solid var(--line); background: transparent; }
+.tb:last-child { border-right: 0; }
+.tb.play { width: 46px; }
+.tb.play.on, .tb.play.on:hover:not(:disabled) { background: var(--ink); color: #fff8ea; }
+.tb:focus-visible { outline-offset: -3px; }
+.tb-pick { display: inline-flex; align-items: center; gap: 6px; flex: none; font-size: 13.5px; color: var(--grey); }
+.tb-pick select { min-height: 34px; font-size: 14.5px; padding-left: 8px; color: var(--ink); cursor: pointer; }
+.tb-end { flex: none; font-size: 13px; color: var(--grey); font-variant-numeric: tabular-nums; }
+.scrub { position: relative; flex: 1 1 120px; min-width: 120px; height: 34px; cursor: pointer; touch-action: none; border-radius: 6px; }
+.scrub-track { position: absolute; left: 0; right: 0; top: 11px; height: 12px; border-radius: 6px; background: var(--card); border: 1px solid var(--line-2); overflow: hidden; }
+.scrub-done { position: absolute; left: 0; top: 0; bottom: 0; background: #e3d6b6; }
+/* The years not run yet: hatched, so they read as "nothing here yet" and not as empty history. */
+.scrub-todo { position: absolute; right: 0; top: 0; bottom: 0; background: repeating-linear-gradient(135deg, #f4eee0 0 5px, #d9cdb3 5px 7px); }
+.scrub-todo.busy { animation: hatch 0.7s linear infinite; background-size: 20px 100%; }
+@keyframes hatch { to { background-position: 20px 0; } }
+.tick { position: absolute; top: 0; bottom: 0; width: 2px; margin-left: -1px; opacity: 0.85; }
+.tick.rise { background: #2f7352; }
+.tick.war { background: #b23a24; }
+.tick.fall { background: #2b2118; }
+.scrub-thumb { position: absolute; top: 3px; width: 12px; height: 28px; margin-left: -6px; border-radius: 4px; background: var(--accent); border: 2px solid var(--accent-ink); box-shadow: 0 1px 4px rgba(40, 20, 0, 0.45); pointer-events: none; }
+.scrub-tip { position: absolute; bottom: calc(100% + 6px); transform: translateX(-50%); width: max-content; max-width: 220px; display: flex; flex-direction: column; padding: 5px 9px; background: var(--ink); color: #fff8ea; border-radius: 6px; font-size: 13px; line-height: 1.35; pointer-events: none; z-index: 8; box-shadow: 0 4px 14px rgba(0, 0, 0, 0.3); }
+.tb-year { position: relative; flex: none; }
+.year { display: inline-flex; align-items: baseline; gap: 7px; min-height: 36px; padding: 0 12px; }
+.year span { font-size: 13px; color: var(--grey); }
+.year b { font: 600 20px/1 var(--serif); font-variant-numeric: tabular-nums; min-width: 3ch; text-align: right; }
+.goto { position: absolute; right: 0; bottom: calc(100% + 8px); z-index: 9; width: 220px; padding: 10px 12px; background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 6px 24px rgba(60, 40, 10, 0.25); }
+.goto label { display: block; font-weight: 600; margin-bottom: 6px; }
+.goto div { display: flex; gap: 6px; }
+.goto input { width: 100%; min-width: 0; }
+.goto p { color: var(--grey); font-size: 13px; margin-top: 6px; }
+.tb-run { flex: none; font-size: 14px; color: var(--grey); font-variant-numeric: tabular-nums; }
+.tb-run em { font-style: normal; }
+.tb-more { flex: none; font-size: 14.5px; padding: 0 10px; }
+.tb-more-box { display: inline-flex; flex: none; gap: 4px; }
+.tb-more-box select { font-size: 14.5px; padding-left: 8px; cursor: pointer; }
+
+/* The history on the map: the note under the cursor and the card of the selected thing. */
+.place-tip { position: absolute; z-index: 4; display: flex; flex-direction: column; max-width: 240px; padding: 6px 10px; background: rgba(255, 253, 247, 0.97); border: 1px solid var(--line-2); border-radius: 7px; font-size: 13.5px; line-height: 1.4; pointer-events: none; box-shadow: 0 4px 14px rgba(60, 40, 10, 0.25); }
+.place-tip b { font: 600 16px/1.3 var(--serif); }
+.place-tip span { color: var(--grey); }
+.entity-card { position: absolute; right: 12px; top: 108px; width: 318px; max-height: calc(100% - 124px); display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 10px 12px 10px; box-shadow: 0 6px 24px rgba(60, 40, 10, 0.2); }
+.entity-card > header { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; }
+.entity-card > header > div { flex: 1; min-width: 0; }
+.entity-card h3 { font-size: 19px; line-height: 1.25; }
+.entity-kind { font-size: 13.5px; color: var(--grey); }
+.entity-card > header button, .entity-actions button { min-height: 32px; font-size: 14px; padding: 0 10px; flex: none; }
+.entity-card dl { margin: 0; font-size: 14.5px; }
+.entity-card dl > div { display: grid; grid-template-columns: 84px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.entity-card dt { color: var(--grey); font-size: 13.5px; padding-top: 1px; }
+.entity-card dd { margin: 0; min-width: 0; }
+.entity-card .link { min-height: 0; font: inherit; display: inline; }
+.entity-actions { padding: 8px 0 2px; }
+.entity-card h4 { font: 600 15.5px/1.3 var(--serif); margin: 10px 0 4px; }
+.entity-card .quiet { font-size: 14px; }
+.entity-events { list-style: none; margin: 0; padding: 0; overflow-y: auto; min-height: 0; font-size: 14px; line-height: 1.4; }
+.entity-events li { display: grid; grid-template-columns: 40px 1fr; gap: 8px; padding: 4px 0; border-top: 1px solid var(--line); }
+.entity-events .when { text-align: right; font-variant-numeric: tabular-nums; text-decoration: none; font-weight: 600; }
+.legend h3 small { font: 13px var(--sans); color: var(--grey); font-weight: 400; }
+.legend-owners li { grid-template-columns: 16px minmax(0, 1fr) auto; min-height: 24px; }
+.legend-owners .link { min-height: 0; font-size: 13.5px; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.legend-owners .link:hover:not(:disabled), .legend-owners .link.on { text-decoration: underline; color: var(--accent); }
+.legend-wait { margin: 0 0 8px !important; font-size: 14px; }
+.legend button.primary { min-height: 32px; font-size: 14px; }
+.readout-history { color: var(--ink); }
+
 @media (max-width: 1100px) {
+  .entity-card { width: 296px; }
+  .tb-pick span { display: none; }
+  .timebar-row { gap: 8px; }
+  .timebar { padding: 6px 10px; }
   .panel { width: 320px; }
   .mark-card { width: 296px; }
   .row { grid-template-columns: 92px 1fr auto; }
@@ -298,4 +380,4 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 }
 /* The card fits the smallest supported screen whole; only a shorter window makes it scroll. */
 @media (max-height: 740px) { .mark-card { max-height: calc(100% - 120px); overflow-y: auto; } }
-@media (prefers-reduced-motion: reduce) { .busy::before { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .busy::before, .scrub-todo.busy { animation: none; } }

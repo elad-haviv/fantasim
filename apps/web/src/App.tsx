@@ -3,10 +3,15 @@ import {
   APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
   packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
 } from '@fantasim/core';
-import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
+import type { MapStyle, Overlay as RenderOverlay, Projection, View } from '@fantasim/render';
 import { PROJECTIONS, isTilted, nextProjection, northUp, withProjection, zoomView } from '@fantasim/render';
 import { BIOMES, terrainKey as keyOfTerrain, type Terrain } from '@fantasim/terrain';
-import { MapView, type HoverInfo } from './MapView';
+import { MapView, type HoverInfo, type MapHistory } from './MapView';
+import { EntityCard } from './history/EntityCard';
+import { HistoryLegend } from './history/HistoryLegend';
+import { TimeBar } from './history/TimeBar';
+import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type HistoryOverlay } from './history/cellData';
+import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
 import { MarkCard } from './marks/MarkCard';
 import { MarksPanel } from './marks/MarksPanel';
 import { ToolHint, ToolStrip } from './marks/ToolStrip';
@@ -19,7 +24,13 @@ import { focusables, isTyping } from './keys';
 import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
 
+/** What can be laid over the map: the land's own overlays, and the history's, which follow the year. */
+type Overlay = 'none' | 'height' | 'biome' | 'water' | HistoryOverlay;
+type Workspace = 'map' | 'narrative';
+
 interface Prefs {
+  /** Which workspace fills the screen. */
+  workspace: Workspace;
   view: View;
   /** How the map is painted. A preference of this browser, not part of the world file. */
   mapStyle: MapStyle;
@@ -30,6 +41,12 @@ interface Prefs {
   contours: boolean;
   rivers: boolean;
   mesh: boolean;
+  /** The history's settlements and landmarks, and the routes between them. */
+  places: boolean;
+  routes: boolean;
+  /** Years a second while the history plays, and years to a step of the time bar. */
+  speed: number;
+  step: number;
   advanced: boolean;
   panel: boolean;
   /** Which tab of the left panel is open: the body's settings or the map layers. */
@@ -38,6 +55,7 @@ interface Prefs {
 }
 
 const DEFAULT_PREFS: Prefs = {
+  workspace: 'map',
   view: { lon: 0, lat: 0.25, zoom: 1, proj: 'globe' },
   mapStyle: 'atlas',
   clouds: true,
@@ -47,6 +65,10 @@ const DEFAULT_PREFS: Prefs = {
   contours: false,
   rivers: true,
   mesh: false,
+  places: true,
+  routes: true,
+  speed: 10,
+  step: 10,
   advanced: false,
   panel: true,
   side: 'body',
@@ -59,6 +81,10 @@ const OVERLAYS: { value: Overlay; label: string }[] = [
   { value: 'biome', label: 'Biome overlay' },
   { value: 'water', label: 'Water overlay' },
 ];
+/** The history's overlays, in the order of the menu. */
+const HISTORY_MENU: { value: HistoryOverlay; label: string }[] = HISTORY_OVERLAYS.map((value) => ({ value, label: OVERLAY_INFO[value].label }));
+const ALL_OVERLAYS: Overlay[] = [...OVERLAYS.map((o) => o.value), ...HISTORY_OVERLAYS];
+const RENDER_OVERLAY: Record<'territory' | 'land' | 'all', RenderOverlay> = { territory: 'territory', land: 'cellsLand', all: 'cellsAll' };
 
 const KEYS: [string, string][] = [
   ['Drag', 'Move the map'],
@@ -70,6 +96,10 @@ const KEYS: [string, string][] = [
   ['G', 'Next map shape'],
   ['S', 'Switch between atlas and satellite style'],
   ['O', 'Next overlay'],
+  ['Space', 'Play or pause the history'],
+  [',  .', 'Step the year back or forward'],
+  ['Home  End', 'First or last year of the history'],
+  ['1  3', 'Map or Narrative workspace'],
   ['R', 'Reroll the planet'],
   ['F2', 'Rename the layer whose name has the focus'],
   ['[', 'Hide or show the settings'],
@@ -86,9 +116,11 @@ const deg = (rad: number, pos: string, neg: string) => `${Math.abs((rad * 180) /
 const metres = (e: number) =>
   e > 0 ? `${Math.round((e * 8800) / 10) * 10} m` : `${Math.round((-e * 9000) / 10) * 10} m deep`;
 const celsius = (t: number) => `${Math.round(-32 + t * 66)} °C`;
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 function Legend({ overlay, terrain }: { overlay: Overlay; terrain: Terrain | null }) {
   if (overlay === 'none') return null;
+  if (isHistoryOverlay(overlay)) return <HistoryLegend overlay={overlay} />;
   if (overlay === 'biome') {
     const counts = terrain?.stats.biomeCounts;
     const total = terrain?.stats.cells ?? 1;
@@ -129,7 +161,17 @@ function Legend({ overlay, terrain }: { overlay: Overlay; terrain: Terrain | nul
 
 export function App() {
   const { world, canUndo, canRedo, setWorld, nudgeWorld, replaceWorld, undo, redo } = useWorld(useMemo(() => newWorld(), []));
-  const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(DEFAULT_PREFS));
+  const [prefs, setPrefsState] = useState<Prefs>(() => {
+    const p = loadPrefs(DEFAULT_PREFS);
+    // Kept from an earlier visit, so checked: a value this version does not know falls back to its default.
+    return {
+      ...p,
+      workspace: p.workspace === 'narrative' ? 'narrative' : 'map',
+      overlay: ALL_OVERLAYS.includes(p.overlay) ? p.overlay : 'none',
+      speed: (SPEEDS as readonly number[]).includes(p.speed) ? p.speed : DEFAULT_PREFS.speed,
+      step: (STEPS as readonly number[]).includes(p.step) ? p.step : DEFAULT_PREFS.step,
+    };
+  });
   // The cells last built, with what they were built from, and the key of a build that failed.
   const [built, setBuilt] = useState<{ terrain: Terrain; key: string; of: string } | null>(null);
   const [failed, setFailed] = useState<string | null>(null);
@@ -264,12 +306,43 @@ export function App() {
   // While a slider of the same planet is dragged, its last cells stay on screen (marked as being worked out).
   // The cells of another planet never do: its rivers and biomes would be drawn over the wrong land.
   const terrain = built && (built.key === terrainKey || built.of === planet) ? built.terrain : null;
-  // The biome overlay is painted from the cells, so it waits for them too.
-  const overlay: Overlay = prefs.overlay === 'biome' && !terrain ? 'none' : prefs.overlay;
+  const changeBody = useCallback((b: Body, tag?: string, held?: boolean) => setWorld(withBody(world, b), tag, held), [world, setWorld]);
+
+  // The history of this planet: run in a worker when asked for, read from here by the whole app.
+  const prefsNow = useRef(prefs);
+  prefsNow.current = prefs;
+  const H = useHistoryEngine({
+    body,
+    planet,
+    terrainKey,
+    terrain: built && built.key === terrainKey ? built.terrain : null,
+    changeBody,
+    say,
+    focus: useCallback(
+      (lon: number, lat: number, zoom: number | undefined, stay: boolean) => {
+        const v = prefsNow.current.view;
+        setPrefs({ view: { ...v, lon, lat, zoom: Math.max(v.zoom, zoom ?? v.zoom) }, ...(stay ? {} : { workspace: 'map' as const }) });
+        if (!stay) setUniverse(null);
+      },
+      [setPrefs],
+    ),
+    speed: prefs.speed,
+    step: prefs.step,
+    onPrefs: setPrefs,
+  });
+  const histOverlay = isHistoryOverlay(prefs.overlay) ? prefs.overlay : null;
+  // The year's colours for each cell, for the overlay on show. Worked out again for each year; only this goes to the GPU.
+  const cells = useMemo(
+    () => (histOverlay && H.view && H.fields && H.terrain ? cellData(histOverlay, { view: H.view, fields: H.fields, nbOff: H.terrain.mesh.nbOff, nb: H.terrain.mesh.nb }) : null),
+    [histOverlay, H.view, H.fields, H.terrain],
+  );
+  // The biome overlay is painted from the cells, so it waits for them too; the history's overlays wait for a history.
+  const overlay: RenderOverlay = histOverlay
+    ? cells ? RENDER_OVERLAY[OVERLAY_INFO[histOverlay].mode] : 'none'
+    : prefs.overlay === 'biome' && !terrain ? 'none' : (prefs.overlay as RenderOverlay);
   // What was read under the cursor belongs to the cells it was read from.
   useEffect(() => setHover(null), [terrain, planet]);
 
-  const changeBody = useCallback((b: Body, tag?: string, held?: boolean) => setWorld(withBody(world, b), tag, held), [world, setWorld]);
   const view = prefs.view;
   const marks = useMarks({ body, changeBody, view, setView: (v) => setPrefs({ view: v }), say });
   const reroll = useCallback(() => {
@@ -292,8 +365,52 @@ export function App() {
     [openText, say],
   );
 
-  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks });
-  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks };
+  // One selection: picking a mark lets go of the history's entity, and the other way round.
+  const selectEntity = H.select;
+  const deselectMark = marks.deselect;
+  const markSelected = marks.selected?.id ?? null;
+  useEffect(() => {
+    if (markSelected) selectEntity(null);
+  }, [markSelected, selectEntity]);
+  const openEntity = useCallback(
+    (id: string) => {
+      deselectMark();
+      selectEntity(id);
+    },
+    [deselectMark, selectEntity],
+  );
+  // A click on the land, with an overlay of owners on: whoever holds that cell.
+  const openCell = useCallback(
+    (cell: number) => {
+      const v = H.view, h = H.history;
+      const which = histOverlay === 'states' ? v?.cells.state : histOverlay === 'cultures' ? v?.cells.culture : histOverlay === 'faiths' ? v?.cells.faith : null;
+      const at = which ? which[cell] : 0;
+      const list = histOverlay === 'states' ? h?.states : histOverlay === 'cultures' ? h?.cultures : h?.faiths;
+      selectEntity(at && list ? (list[at - 1]?.id ?? null) : null);
+    },
+    [H.view, H.history, histOverlay, selectEntity],
+  );
+  const mapHistory = useMemo<MapHistory | null>(
+    () => (H.view ? { view: H.view, cells, places: prefs.places, routes: prefs.routes, selected: H.selected, onOpenEntity: openEntity, onCell: openCell } : null),
+    [H.view, cells, prefs.places, prefs.routes, H.selected, openEntity, openCell],
+  );
+  // What the history says of the cell under the cursor.
+  const hoverCell = hover?.cell?.index;
+  const hoverHistory = useMemo(() => {
+    const v = H.view, h = H.history;
+    if (!v || hoverCell === undefined || hoverCell >= v.cells.state.length) return null;
+    const name = (list: { idx: number; name: string }[], at: number) => (at ? (list.find((e) => e.idx === at - 1)?.name ?? null) : null);
+    return {
+      state: name(v.states, v.cells.state[hoverCell]),
+      culture: name(v.cultures, v.cells.culture[hoverCell]),
+      faith: name(v.faiths, v.cells.faith[hoverCell]),
+      people: Math.round(v.cells.density[hoverCell]),
+      value: histOverlay && h && (histOverlay === 'food' || histOverlay === 'timber' || histOverlay === 'ore' || histOverlay === 'fish') ? h.fields[histOverlay][hoverCell] : histOverlay === 'life' ? v.cells.life[hoverCell] : null,
+    };
+  }, [H.view, H.history, hoverCell, histOverlay]);
+
+  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks, H });
+  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks, H };
   // Keys that must work from anywhere, a text box included, and the keys of an open dialog. They are heard on the way
   // down, before a text box can keep a key to itself.
   useEffect(() => {
@@ -360,18 +477,41 @@ export function App() {
       }
       if (typing) return;
       // The arrow keys belong to a slider that has the focus: they change its value, not the view.
-      if (e.key.startsWith('Arrow') && el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return;
+      if ((e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') && el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return;
       if (uo !== null) {
         // The Universe list is open over the settings: the keys of the map behind it wait, as they do behind a dialog.
         if (k === 'u') setUniverse(null);
         else if (e.key === '?') setKeysOpen(true);
         return;
       }
+      // The time bar's keys, in every workspace. Space still presses a button or ticks a box that has the focus.
+      const hist = stateRef.current.H;
+      if (hist.span) {
+        const tag = el?.tagName;
+        const press = tag === 'BUTTON' || tag === 'INPUT' || tag === 'A' || tag === 'SUMMARY';
+        if (e.key === ' ' && !press) return e.preventDefault(), hist.setPlaying(!hist.playing);
+        if (e.key === ',' || e.key === '.') return e.preventDefault(), hist.stepBy(e.key === ',' ? -1 : 1);
+        if (e.key === 'Home' || e.key === 'End') {
+          e.preventDefault();
+          hist.setPlaying(false);
+          return hist.setYear(e.key === 'Home' ? hist.span.from : hist.span.done);
+        }
+      }
+      if (e.key === '1' || e.key === '3') return e.preventDefault(), setPrefs({ workspace: e.key === '1' ? 'map' : 'narrative' });
+      if (p.workspace !== 'map') {
+        // The map is not on show: its keys wait.
+        if (e.key === '?') setKeysOpen(true);
+        return;
+      }
       if (stateRef.current.marks.key(e)) return e.preventDefault();
       const step = 0.35 / p.view.zoom;
       if (k === 'g') setPrefs({ view: withProjection(p.view, nextProjection(p.view.proj)) });
       else if (k === 's') setPrefs({ mapStyle: p.mapStyle === 'satellite' ? 'atlas' : 'satellite' });
-      else if (k === 'o') setPrefs({ overlay: OVERLAYS[(OVERLAYS.findIndex((o) => o.value === p.overlay) + 1) % OVERLAYS.length].value });
+      else if (k === 'o') {
+        // The history's overlays join the round once there is a history to show.
+        const round = hist.span ? ALL_OVERLAYS : OVERLAYS.map((o) => o.value);
+        setPrefs({ overlay: round[(round.indexOf(p.overlay) + 1) % round.length] });
+      }
       else if (k === 'r') reroll();
       else if (e.key === '[') setPrefs({ panel: !p.panel });
       else if (k === 'u') setUniverse(uo === null ? at : null);
@@ -400,7 +540,9 @@ export function App() {
   const onMapError = useCallback((m: string) => setFatal(m), []);
   const stats = building ? undefined : terrain?.stats;
 
+  const narrative = prefs.workspace === 'narrative';
   return (
+    <HistoryContext.Provider value={H}>
     <div
       className="app"
       onDragOver={(e) => e.preventDefault()}
@@ -415,12 +557,12 @@ export function App() {
         </div>
         <Segmented
           label="Workspace"
-          value="map"
-          onChange={() => undefined}
+          value={prefs.workspace as Workspace | 'lore'}
+          onChange={(w) => w !== 'lore' && setPrefs({ workspace: w })}
           options={[
-            { value: 'map', label: 'Map' },
+            { value: 'map', label: 'Map', title: 'The map fills the screen (1)' },
             { value: 'lore', label: 'Lore', disabled: true, title: 'The encyclopaedia arrives in a later milestone' },
-            { value: 'narrative', label: 'Narrative', disabled: true, title: 'History and stories arrive in a later milestone' },
+            { value: 'narrative', label: 'Narrative', title: 'The chronicle of the history fills the screen (3)' },
           ]}
         />
         <Crumbs world={world} onOpen={setUniverse} />
@@ -467,7 +609,9 @@ export function App() {
         />
       </header>
 
-      <div className="main">
+      {narrative && <div className="narrative-slot" />}
+      {/* The map stays in the page while another workspace is on show, so its shader is not built twice. */}
+      <div className="main" hidden={narrative}>
         {universeNode !== null ? (
           <UniverseBrowser
             world={world}
@@ -528,6 +672,7 @@ export function App() {
               packed={packed}
               layerCount={body.stack.length}
               terrain={terrain}
+              history={mapHistory}
               view={prefs.view}
               onView={onView}
               style={prefs.mapStyle}
@@ -597,6 +742,13 @@ export function App() {
                   {o.label}
                 </option>
               ))}
+              <optgroup label="History, by year">
+                {HISTORY_MENU.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </optgroup>
             </select>
             {prefs.overlay !== 'none' && (
               <label className="alpha-box" title="How strongly the overlay covers the map">
@@ -619,6 +771,14 @@ export function App() {
               title="What is drawn on the map"
               items={[
                 { key: 'rivers', label: 'Rivers', title: 'Draw the rivers', checked: prefs.rivers, onChange: (rivers) => setPrefs({ rivers }) },
+                {
+                  key: 'places', label: 'Settlements', title: H.view ? 'The history’s settlements and landmarks in the year on the time bar' : 'Run the history to see its settlements',
+                  checked: prefs.places, disabled: !H.view, onChange: (places) => setPrefs({ places }),
+                },
+                {
+                  key: 'routes', label: 'Roads and sea lanes', title: H.view ? 'The routes between settlements in the year on the time bar' : 'Run the history to see its routes',
+                  checked: prefs.routes, disabled: !H.view || !prefs.places, onChange: (routes) => setPrefs({ routes }),
+                },
                 { key: 'grid', label: 'Grid', title: 'Lines of longitude and latitude, every 15 degrees', checked: prefs.graticule, onChange: (graticule) => setPrefs({ graticule }) },
                 { key: 'contours', label: 'Contours', title: 'Lines that join places of equal height', checked: prefs.contours, onChange: (contours) => setPrefs({ contours }) },
                 {
@@ -650,6 +810,7 @@ export function App() {
 
           {!fatal && <ToolStrip tool={marks.tool} onTool={marks.setTool} />}
           {!fatal && <ToolHint tool={marks.tool} draft={marks.draft} onFinish={marks.finish} onCancel={marks.cancel} />}
+          {H.selected && !marks.selected && <EntityCard onClose={() => H.select(null)} />}
           {marks.selected && (
             <MarkCard
               item={marks.selected}
@@ -697,6 +858,8 @@ export function App() {
         </div>
       </div>
 
+      <TimeBar />
+
       <footer className="status">
         <div className="readout">
           {hover ? (
@@ -713,17 +876,36 @@ export function App() {
                   {hover.cell.river && <span>river</span>}
                 </>
               )}
+              {hoverHistory && (hoverHistory.state || hoverHistory.culture || hoverHistory.people > 0) && (
+                <span className="readout-history">
+                  {[
+                    hoverHistory.state && cap(hoverHistory.state),
+                    histOverlay === 'faiths' ? hoverHistory.faith && cap(hoverHistory.faith) : hoverHistory.culture && cap(hoverHistory.culture),
+                    hoverHistory.people > 0 && `${hoverHistory.people.toLocaleString('en')} people`,
+                  ].filter(Boolean).join(' · ')}
+                </span>
+              )}
+              {hoverHistory && hoverHistory.value !== null && histOverlay && (
+                <span>
+                  {OVERLAY_INFO[histOverlay].label} {Math.round(hoverHistory.value * 100)}%
+                </span>
+              )}
             </>
           ) : (
             <span className="quiet">Point at the map to read a place.</span>
           )}
         </div>
         <div className="facts">
+          {H.view && !building && (
+            <span title="The world in the year on the time bar">
+              Year {H.view.year}: {H.view.totals.pop.toLocaleString('en')} people · {H.view.totals.settlements} settlements · {H.view.totals.states} states
+            </span>
+          )}
           {building ? (
             <span className="busy">Working out cells, rivers and biomes…</span>
           ) : stats ? (
             <span title="The map you see is a live preview; these are the real cells behind it.">
-              {stats.cells.toLocaleString('en')} cells · {Math.round(stats.landFraction * 100)}% land · {stats.rivers} rivers · built in {stats.ms} ms
+              {stats.cells.toLocaleString('en')} cells · {Math.round(stats.landFraction * 100)}% land · {stats.rivers} rivers{H.view ? '' : ` · built in ${stats.ms} ms`}
             </span>
           ) : null}
           {fps !== null && <span title="Frame rate while the map was last being moved">{fps} fps</span>}
@@ -754,5 +936,6 @@ export function App() {
         </div>
       )}
     </div>
+    </HistoryContext.Provider>
   );
 }

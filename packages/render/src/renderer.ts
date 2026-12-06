@@ -2,8 +2,14 @@ import { MAX_IMAGES, PackedImage, type PackedStack } from '@fantasim/core';
 import { FRAGMENT, VERTEX } from './shader';
 import { PROJECTIONS, type Frame, type Projection } from './view';
 
-export type Overlay = 'none' | 'height' | 'biome' | 'water';
-const OVERLAY_ID: Record<Overlay, number> = { none: 0, height: 1, biome: 2, water: 3 };
+/**
+ * The last three paint what `setCellData` was given, one colour for each cell: `territory` as tinted fills on the
+ * land with a line along each owner's edge, `cellsLand` as a wash on the land only, `cellsAll` on land and sea.
+ */
+export type Overlay = 'none' | 'height' | 'biome' | 'water' | 'territory' | 'cellsLand' | 'cellsAll';
+const OVERLAY_ID: Record<Overlay, number> = { none: 0, height: 1, biome: 2, water: 3, territory: 4, cellsLand: 5, cellsAll: 6 };
+/** Texture units: 0 the biome raster, 1 the thumbnail, 2 and up the layers' pictures, then the cell ids and the cell data. */
+const UNIT_IDS = 2 + MAX_IMAGES, UNIT_DATA = 3 + MAX_IMAGES;
 
 /** How the map is painted: the parchment atlas, or realistic colours as if seen from orbit. */
 export type MapStyle = 'atlas' | 'satellite';
@@ -38,6 +44,9 @@ export class MapRenderer {
   private loc = new Map<string, WebGLUniformLocation | null>();
   private thumbFbo!: WebGLFramebuffer;
   private cellTex!: WebGLTexture;
+  private idsTex!: WebGLTexture;
+  private dataTex!: WebGLTexture;
+  private dataSize = '';
   /** The layers' pictures, one texture for each place in `PackedStack.images`, and the key of what each holds. */
   private imgTex: WebGLTexture[] = [];
   private imgKey: string[] = [];
@@ -131,6 +140,13 @@ export class MapRenderer {
       this.imgKey.push('');
       gl.uniform1i(this.u('uImg' + k), 2 + k);
     }
+    // Which cell lies under each texel, and one texel of this year's data for each cell. Both are read texel by texel.
+    this.idsTex = tex(UNIT_IDS);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.uniform1i(this.u('uIds'), UNIT_IDS);
+    this.dataTex = tex(UNIT_DATA);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.uniform1i(this.u('uData'), UNIT_DATA);
     gl.activeTexture(gl.TEXTURE0);
   }
 
@@ -220,6 +236,30 @@ export class MapRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.cellTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  }
+
+  /** Which cell lies under each texel of an equirectangular grid: RGBA, the cell's number in three bytes, low byte first. */
+  setCellIds(w: number, h: number, data: Uint8Array) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + UNIT_IDS);
+    gl.bindTexture(gl.TEXTURE_2D, this.idsTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /**
+   * One RGBA texel for each cell, 256 cells to a row, for the `territory`, `cellsLand` and `cellsAll` overlays.
+   * Small enough to send again for every step of a scrub. Until it is set for the cells in hand, draw no such overlay.
+   */
+  setCellData(w: number, h: number, data: Uint8Array) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + UNIT_DATA);
+    gl.bindTexture(gl.TEXTURE_2D, this.dataTex);
+    const size = `${w}x${h}`;
+    if (size === this.dataSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this.dataSize = size;
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   draw(F: Frame, opt: DrawOptions) {
