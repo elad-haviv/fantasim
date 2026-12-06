@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APP_VERSION, FORMAT_VERSION, GENERATOR_VERSION, WorldFileError, addMoon, addPlane, addPlanet, addPortal, addSystem,
+  APP_VERSION, FORMAT_VERSION, GENERATOR_VERSION, MAX_IMAGES, MAX_LAYERS, PRESETS, PackedImage, PackedPicture, WorldFileError,
+  greyFromUrl, greyToUrl, insertLayer, makeLayer, moveLayer, removeLayer, addMoon, addPlane, addPlanet, addPortal, addSystem,
   canDelete, canMove, climateInputs, currentBody, deleteNode, duplicateNode, fileNameFor, findBody, hash3, hashString,
   keyed, listBodies, moveNode, newBody, newWorld, packStack, parseWorld, renameNode, rerollSeed, selectBody,
   serializeWorld, skyFacts, sunWarmth, tiltFromDegrees, degreesFromTilt, withBody, withSky, type WorldFile,
@@ -88,7 +89,7 @@ describe('world file', () => {
     const b = currentBody(w);
     expect(b.sea).toBe(1);
     expect(b.cells).toBe(2000);
-    expect(b.stack.length).toBe(8);
+    expect(b.stack.length).toBe(MAX_LAYERS);
     expect(b.stack[0].type).toBe('fbm');
     expect(b.stack[0].op).toBe(0);
     expect(b.stack[0].oct).toBe(10);
@@ -353,5 +354,148 @@ describe('universe tree', () => {
     // With a plane as well, the only system can go.
     const withPlane = addPlane(one, 2).world;
     expect(listBodies(deleteNode(withPlane, one.systems[0].id)).length).toBe(1);
+  });
+});
+
+describe('layer toolkit in the world file', () => {
+  const fileWith = (stack: unknown[]) => JSON.stringify({ format: 'fantasim', formatVersion: 1, systems: [{ bodies: [{ stack }] }] });
+  const grey = (w: number, h: number) => ({ kind: 'height', w, h, url: greyToUrl(Uint8Array.from({ length: w * h }, (_, i) => (i * 37) % 256)) });
+
+  it('gives a layer from an older file the plain defaults', () => {
+    const l = currentBody(parseWorld(fileWith([{ name: 'Old', type: 'ridged', op: 0.4 }]))).stack[0];
+    expect(l).toEqual(makeLayer({ name: 'Old', type: 'ridged', op: 0.4 }));
+    expect(l.role).toBe('height');
+    expect(l.image).toBe(null);
+    expect(l.maskLayer).toBe(-1);
+  });
+  it('clamps and drops bad values in the new fields', () => {
+    const b = currentBody(parseWorld(fileWith([
+      { role: 'sideways', reach: 'far', blend: 'hardlight', type: 'radial', gLon: 999, gLat: -999, gRadius: 0, colourBy: 'smell', colourBlend: 'burn', c1: 'red', c2: '#12345', c3: '#ABCDEF', mid: 'yes', shade: 0, maskInv: 1 },
+      { role: 'colour', solo: true, colourBy: 'moisture', colourBlend: 'overlay', c1: '#102030' },
+    ])));
+    const [x, y] = b.stack;
+    expect(x.role).toBe('height');
+    expect(x.reach).toBe('all');
+    expect(x.blend).toBe('hardlight');
+    expect(x.type).toBe('radial');
+    expect([x.gLon, x.gLat, x.gRadius]).toEqual([180, -90, 1]);
+    expect(x.colourBy).toBe('height');
+    expect(x.colourBlend).toBe('normal');
+    expect(x.c1).toBe(makeLayer().c1);
+    expect(x.c2).toBe(makeLayer().c2);
+    expect(x.c3).toBe('#abcdef');
+    expect(x.mid).toBe(false);
+    expect(x.shade).toBe(false);
+    expect(x.maskInv).toBe(false);
+    expect(y.role).toBe('colour');
+    expect(y.solo).toBe(false); // a colour layer has no solo
+    expect(y.colourBy).toBe('moisture');
+    expect(y.c1).toBe('#102030');
+  });
+  it('keeps a layer mask only when it points at another layer that is there', () => {
+    const b = currentBody(parseWorld(fileWith([
+      { mask: 'layer', maskLayer: 1 },
+      { mask: 'layer', maskLayer: 1 }, // itself
+      { mask: 'layer', maskLayer: 7 }, // not there
+      { mask: 'layer' }, // none named
+      { mask: 'north', maskLayer: 2 }, // not a layer mask: the number is cleared
+    ])));
+    expect(b.stack.map((l) => [l.mask, l.maskLayer])).toEqual([['layer', 1], ['none', -1], ['none', -1], ['none', -1], ['north', -1]]);
+  });
+  it('keeps layer masks on the same layer through moves, removals and insertions', () => {
+    const names = (s: ReturnType<typeof makeLayer>[]) => s.map((l) => l.name + (l.mask === 'layer' ? '>' + s[l.maskLayer].name : ''));
+    const stack = [makeLayer({ name: 'a' }), makeLayer({ name: 'b', mask: 'layer', maskLayer: 0 }), makeLayer({ name: 'c', mask: 'layer', maskLayer: 1 })];
+    expect(names(moveLayer(stack, 0, 1))).toEqual(['b>a', 'a', 'c>b']);
+    expect(names(moveLayer(stack, 2, -1))).toEqual(['a', 'c>b', 'b>a']);
+    expect(moveLayer(stack, 0, -1)).toBe(stack);
+    expect(names(insertLayer(stack, 0, makeLayer({ name: 'n' })))).toEqual(['n', 'a', 'b>a', 'c>b']);
+    expect(names(removeLayer(stack, 0))).toEqual(['b', 'c>b']);
+    expect(removeLayer(stack, 0)[0].mask).toBe('none');
+    const full = Array.from({ length: MAX_LAYERS }, () => makeLayer());
+    expect(insertLayer(full, 0, makeLayer())).toBe(full);
+  });
+  it('round-trips grey pixels through the data URL', () => {
+    const data = Uint8Array.from({ length: 70000 }, (_, i) => (i * 7919) % 256);
+    const back = greyFromUrl({ kind: 'height', w: 350, h: 200, url: greyToUrl(data) });
+    expect(back && Array.from(back)).toEqual(Array.from(data));
+    expect(greyFromUrl({ kind: 'height', w: 351, h: 200, url: greyToUrl(data) })).toBe(null);
+  });
+  it('keeps a picture only when it is sound, small enough and of the kind the layer uses', () => {
+    const png = 'data:image/png;base64,iVBORw0KGgo=';
+    const b = currentBody(parseWorld(fileWith([
+      { type: 'image', image: grey(8, 4) },
+      { type: 'image', image: { ...grey(8, 4), w: 9 } }, // size does not fit the data
+      { type: 'image', image: { ...grey(8, 4), w: 4096, h: 2048 } }, // too big
+      { type: 'fbm', image: grey(8, 4) }, // not an image layer
+      { role: 'colour', colourBy: 'image', image: { kind: 'colour', w: 2048, h: 1024, url: png } },
+      { role: 'colour', colourBy: 'image', image: { kind: 'colour', w: 4096, h: 1024, url: png } }, // too big
+      { role: 'colour', colourBy: 'image', image: { kind: 'colour', w: 16, h: 8, url: 'javascript:alert(1)' } },
+      { role: 'colour', colourBy: 'image', image: grey(8, 4) }, // wrong kind
+      { type: 'image', image: { kind: 'height', w: 8, h: 4, url: 'data:application/octet-stream;base64,' + '!'.repeat(44) } },
+    ])));
+    expect(b.stack.map((l) => l.image !== null)).toEqual([true, false, false, false, true, false, false, false, false]);
+    const again = currentBody(parseWorld(serializeWorld(parseWorld(fileWith([{ type: 'image', image: grey(8, 4) }])))));
+    expect(again.stack[0].image).toEqual(grey(8, 4));
+  });
+  it('packs roles, masks, gradients, colours and pictures', () => {
+    const body = newBody('Continents', 5);
+    const image = grey(8, 4) as never;
+    body.stack = [
+      makeLayer({ role: 'distort', reach: 'next', op: 0.5 }),
+      makeLayer({ type: 'radial', gLon: 90, gLat: 0, gRadius: 90, mask: 'layer', maskLayer: 0, maskInv: true }),
+      makeLayer({ type: 'image', image }),
+      makeLayer({ type: 'image', image }),
+      makeLayer({ role: 'colour', colourBy: 'image', image: { kind: 'colour', w: 2, h: 1, url: 'data:image/png;base64,AAAA' } }),
+      makeLayer({ role: 'colour', colourBy: 'pattern', colourBlend: 'screen', c1: '#ff0000', c2: '#00ff00', c3: '#0000ff', mid: false, shade: false, mute: true }),
+    ];
+    const P = packStack(body);
+    expect(P.n).toBe(6);
+    expect(Array.from(P.d.slice(0, 4))).toEqual([1, 0, 2 + 4, 0]);
+    expect(Array.from(P.d.slice(4, 8))).toEqual([0, 0, 1 + 4, 0]);
+    expect(P.c[4 + 1]).toBe(6);
+    expect(P.e[4]).toBeCloseTo(0, 6);
+    expect(P.e[4 + 1]).toBeCloseTo(1, 6);
+    expect(P.e[4 + 3]).toBeCloseTo(Math.PI / 2, 6);
+    // Two layers with one picture share a place; the colour picture takes the next.
+    expect(P.d[2 * 4 + 3]).toBe(1);
+    expect(P.d[3 * 4 + 3]).toBe(1);
+    expect(P.d[4 * 4 + 3]).toBe(2);
+    expect(P.images.length).toBe(2);
+    expect(P.images[0]).toBeInstanceOf(PackedImage);
+    expect(P.images[1]).toBeInstanceOf(PackedPicture);
+    expect(P.colours).toBe(1); // the muted colour layer does not count
+    expect(Array.from(P.k1.slice(20, 24))).toEqual([1, 0, 0, 1]);
+    expect(Array.from(P.k2.slice(20, 24))).toEqual([0, 1, 0, 2]);
+    expect(Array.from(P.k3.slice(20, 24))).toEqual([0, 0, 1, 0]);
+    expect(P.d[5 * 4 + 2]).toBe(0);
+    // Turned into text, a packed picture is only its short key, so comparing stacks stays cheap.
+    expect(JSON.stringify(P.images)).toBe(JSON.stringify(P.images.map((x) => x!.key)));
+    expect(JSON.stringify(P).length).toBeLessThan(20000);
+  });
+  it('packs at most the pictures there are places for, and a broken layer mask as no mask', () => {
+    const body = newBody('Continents', 5);
+    body.stack = Array.from({ length: MAX_IMAGES + 2 }, (_, i) =>
+      makeLayer({ type: 'image', image: { kind: 'height', w: 2, h: 1, url: greyToUrl(Uint8Array.from([i, 255 - i])) } }));
+    body.stack.push(makeLayer({ mask: 'layer', maskLayer: 11, maskInv: true }));
+    const P = packStack(body);
+    expect(P.images.length).toBe(MAX_IMAGES);
+    expect(Array.from({ length: MAX_IMAGES + 2 }, (_, i) => P.d[i * 4 + 3])).toEqual([1, 2, 3, 4, 0, 0]);
+    const last = (MAX_IMAGES + 2) * 4;
+    expect(P.c[last + 1]).toBe(0);
+    expect(P.d[last + 2] & 1).toBe(0);
+  });
+  it('switches colour layers off while a layer is soloed', () => {
+    const body = newBody('Continents', 5);
+    body.stack = [makeLayer({ solo: true }), makeLayer({ role: 'colour' })];
+    const P = packStack(body);
+    expect(P.a[4 + 2]).toBe(0);
+    expect(P.colours).toBe(0);
+  });
+  it('has presets that pass through a file unchanged and stay within the layer limit', () => {
+    for (const name of Object.keys(PRESETS)) {
+      const w = newWorld(name, 3);
+      expect(PRESETS[name].stack.length).toBeLessThanOrEqual(MAX_LAYERS);
+      expect(parseWorld(serializeWorld(w)).systems).toEqual(w.systems);
+    }
   });
 });

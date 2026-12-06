@@ -132,6 +132,13 @@ export function MapView(props: MapProps) {
     }
     renderer.current = R;
     R.setPalette(BIOMES.map((b) => b.color));
+    // A layer's colour picture loads a moment after it is set: draw again, and redo the thumbnails, when it arrives.
+    R.onLoad = () => {
+      dirty.current = true;
+      const p = live.current;
+      R.setStack(p.packed);
+      p.onThumbs(Array.from({ length: p.layerCount }, (_, i) => R.thumbnail(i)));
+    };
     const ctx = ink.getContext('2d')!;
     let raf = 0;
     let quality = 1;

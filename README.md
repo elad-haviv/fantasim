@@ -24,7 +24,7 @@ Node 20 or newer. The app needs a browser with WebGL2.
 | `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), the universe tree, the sky and calendar, presets. |
 | `packages/terrain` | The noise stack on the CPU, the spherical cell mesh, climate, biomes, rivers. Runs in Node and in a worker. |
 | `packages/render` | The WebGL2 map shader and renderer, and the projection maths. |
-| `apps/web` | The React app: map, universe browser, breadcrumbs, planet settings, noise layers, overlays, save and load. |
+| `apps/web` | The React app: map, universe browser, breadcrumbs, planet settings, the layer stack, overlays, save and load. |
 
 ## How a planet is made
 
@@ -43,6 +43,31 @@ preferences of the browser, not part of the world file.
 
 The GPU works in 32-bit floats and the worker in 64-bit, so the two agree closely but not bit for bit. The cells are the
 truth; the shader is the preview.
+
+## The layer stack
+
+A body's surface is a list of layers, applied from top to bottom. Each layer has a pattern (a noise, a gradient, a
+flat value or a height image), and does one of three things:
+
+- **Shapes the land.** Its pattern is blended into the height so far with one of thirteen blend modes, through an
+  optional mask: a part of the world, inland only, or wherever another layer's pattern is bright.
+- **Bends other layers (a distorter).** It adds no height. It moves the place the layers below it are read at, by up
+  to half the planet's radius at full strength, along its own pattern. It can bend every layer below it or only the
+  next one.
+- **Colours the map.** One colour, a two or three colour gradient (by height, latitude, temperature, rainfall or the
+  layer's own pattern) or a picture, laid over the map's colours with an opacity and a blend. Colour layers never
+  change the height, so they exist only in the shader.
+
+Gradients come in three kinds: equator to poles, round a chosen point, and across the world towards a chosen point.
+
+Pictures are equirectangular (the whole world, twice as wide as tall, north at the top). They are scaled down when
+loaded and kept inside the world file as data URLs: a height image as raw 8-bit grey, at most 1024 by 512 (about
+700 KB in the file), so the worker and the shader read the very same numbers; a colour picture as a JPEG or PNG, at
+most 2048 by 1024. A body can use four different pictures at once and twelve layers.
+
+The height is worked out twice, in `packages/render/src/shader.ts` and in `packages/terrain/src/noise.ts`, and the two
+must be changed together. `packages/terrain/test/golden-terrain-1.json` holds heights from before the wider toolkit;
+the tests check that old stacks still give exactly those.
 
 ## The universe
 
@@ -63,8 +88,8 @@ system.
 
 ## Not in this milestone
 
-Star-system and galaxy maps, flat and disc worlds for planes, the sky seen from the ground, image and paint layers,
-lakes, history, the encyclopaedia and settlements all come later. See the design document for the plan.
+Star-system and galaxy maps, flat and disc worlds for planes, the sky seen from the ground, paint layers, gradients
+along a drawn path, lakes, history, the encyclopaedia and settlements all come later. See the design document for the plan.
 
 ## Deploying
 
