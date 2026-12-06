@@ -110,13 +110,16 @@ export interface Ctx {
   sc: Scratch;
   protect: Record<string, number>;
   tech: number;
+  /** Tracked people per realm or free town this year, and the year each count was begun. */
+  heads: number[];
+  headsAt: number[];
 }
 
 export function context(h: History, T: SimTerrain): Ctx {
   if (T.mesh.n !== h.cells) throw new Error(`This history was made on ${h.cells} cells; the terrain has ${T.mesh.n}.`);
   const protect: Record<string, number> = {};
   for (const a of h.settings.authored) if (a.kind === 'protect') protect[a.state] = Math.max(protect[a.state] ?? -Infinity, a.until);
-  return { h, T, seed: h.settings.seed, sc: scratch(T), protect, tech: 1 };
+  return { h, T, seed: h.settings.seed, sc: scratch(T), protect, tech: 1, heads: [], headsAt: [] };
 }
 
 export const hot = (x: Ctx, key: number, year: number, purpose: number): number => hash3(key, year, purpose, x.seed) / U32;

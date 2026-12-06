@@ -184,6 +184,7 @@ function relevance(x: Ctx, p: Person, year: number): number {
     else {
       const r = h.people[st.ruler];
       if (p.father === r.id || p.mother === r.id) v = ageOf(p, year) < 16 ? 65 : 50;
+      else if ((p.father && p.father === r.father) || (p.mother && p.mother === r.mother)) v = 34;
     }
   }
   if (p.leads >= 0) v = Math.max(v, st ? 45 : 58);
@@ -913,7 +914,12 @@ function finishWar(x: Ctx, w: War, year: number, quiet = false, sued: State | nu
     const rs = ruler(x, sued), other = sued === a ? b : a;
     ids.push(rs.id, rs.family);
     first = 'peace';
-    text = `${titled(x, rs)} of ${L(sued.id)} had no heart for ${L(w.id)}. ${cap(she(rs))} sent envoys to ${L(other.id)} and bought peace${net ? ` with the ${net === 1 ? 'town' : `${net} towns`} already lost` : ''}.`;
+    const lost = net ? ` with the ${net === 1 ? 'town' : `${net} towns`} already lost` : '';
+    const form = keyedInt(3, x.seed, 'peace-form', w.id);
+    text =
+      form === 0 ? `${titled(x, rs)} of ${L(sued.id)} had no heart for ${L(w.id)}. ${cap(she(rs))} sent envoys to ${L(other.id)} and bought peace${lost}.`
+      : form === 1 ? `${titled(x, rs)} of ${L(sued.id)} would not spend more lives on ${L(w.id)} and sued for peace. ${L(other.id)} kept what it had taken.`
+      : `${L(w.id)} ended when ${titled(x, rs)} of ${L(sued.id)} came in person to the camp of ${L(other.id)} and asked for terms${lost ? `: peace${lost}` : ''}.`;
     text += giveEpithet(x, rs, year, 'peace', 0.35);
   } else if (b.ended === null && (w.result === 'defender' || (w.result === 'stalemate' && strength(a) > 1.25 * strength(b)))) {
     // The one who was attacked and did not break.
@@ -1005,7 +1011,7 @@ function campaign(x: Ctx, w: War, win: State, lose: State, year: number, ratio: 
     const list = got.slice(0, 3).map((s) => L(s.id));
     const names = (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0]) + (got.length > 3 ? ` and ${got.length - 3} more` : '');
     const big = got.reduce((a, s) => Math.max(a, s.peak), 0);
-    emit(x, year, 'settlement-captured', [got[0].id, win.id, lose.id, w.id, ...got.slice(1).map((s) => s.id)], got[0].cell, `${L(win.id)} took ${names} from ${L(lose.id)}.`, 10 + Math.min(30, Math.log10(big + 1) * 9 - 18) + Math.min(10, n * 2));
+    emit(x, year, 'settlement-captured', [got[0].id, win.id, lose.id, w.id, ...got.slice(1).map((s) => s.id)], got[0].cell, `${L(win.id)} took ${names} from ${L(lose.id)}.`, (w.taken.length > n ? 2 : 10) + Math.min(w.taken.length > n ? 16 : 30, Math.log10(big + 1) * 9 - 18) + Math.min(10, n * 2));
     aftermath();
     return;
   }
@@ -1082,11 +1088,13 @@ function warYear(x: Ctx, w: War, year: number): void {
     // Those who lead a beaten host do not always come home.
     if (lose.ended === null && alive(c) && ageOf(c, year) >= 16 && keyed(x.seed, 'fall', w.id, year) < 0.08) {
       const isRuler = c.rules === lose.idx;
-      const what = isRuler ? `${titled(x, c)} of ${L(lose.id)}` : `${L(c.id)}, general of ${L(lose.id)},`;
-      die(x, c, year, 'battle');
-      emit(x, year, 'person-died', [c.id, lose.id, win.id, w.id, c.family], S[lose.capital].cell, `${what} fell fighting the host of ${L(win.id)}.`, 16 + Math.min(24, lose.members.length * 1.5));
+      fell(x, c, year, 'battle');
+      // A ruler's fall is told with the succession it brings.
       if (isRuler) checkThrone(x, lose, year);
-      else lose.general = -1;
+      else {
+        lose.general = -1;
+        if (lose.members.length >= 5 || c.epithet) emit(x, year, 'person-died', [c.id, lose.id, win.id, w.id, c.family], S[lose.capital].cell, `${L(c.id)}, general of ${L(lose.id)}, fell fighting the host of ${L(win.id)}.`, 14 + Math.min(20, lose.members.length));
+      }
     }
   }
   if (w.end === null && year >= w.until) finishWar(x, w, year);
@@ -1127,7 +1135,7 @@ function considerWar(x: Ctx, st: State, year: number): void {
   const why =
     feud ? `to avenge ${feud.g.cause}${year - feud.g.since >= 25 ? `, ${year - feud.g.since} years before` : ''}`
     : hi(r, PIETY) && bc.faith !== capital.faith && capital.faith >= 0 ? `to bring it to ${L(h.faiths[capital.faith].id)}`
-    : hi(r, AMBITION) ? 'hungry for more land'
+    : hi(r, AMBITION) ? ['hungry for more land', `to make ${her(r)} name with the sword`, 'claiming its border towns', `because ${she(r)} could`][keyedInt(4, x.seed, 'why', st.id, year)]
     : hi(r, CUNNING) ? 'on a forged claim'
     : hi(r, GREED) ? 'for its granaries and its tolls'
     : lo(r, MERCY) ? 'for plunder'
@@ -1264,7 +1272,7 @@ function succession(x: Ctx, st: State, year: number, old: Person): void {
     return;
   }
   // Routine successions in small realms are kept in the line of rulers, not in the chronicle.
-  if (n >= 3 || reign >= 30 || old.epithet || (old.cause !== 'age' && old.cause !== null) || h.stats.states[h.stats.states.length - 1] <= 4) {
+  if (n >= 6 || reign >= 30 || old.epithet || (old.cause !== 'age' && old.cause !== null) || h.stats.states[h.stats.states.length - 1] <= 4) {
     emit(
       x, year, 'ruler-succeeded', [heir.id, old.id, st.id, heir.family], capital.cell,
       `${was} ${after}. ${cap(her(old))} ${kin} ${L(heir.id)} followed.`,
@@ -1413,12 +1421,12 @@ function pressClaims(x: Ctx, year: number): void {
   for (const fi of live.claims.slice()) {
     const fam = h.families[fi];
     const g = fam.grudges.find((q) => q.settled === null && (q.kind === 'usurped' || q.kind === 'conquered'));
-    if (!g || fam.living <= 0 || year - g.since > 150) {
+    if (!g || fam.living <= 0 || year - g.since > 120) {
       if (g && fam.living > 0) g.settled = year;
       live.claims.splice(live.claims.indexOf(fi), 1);
       continue;
     }
-    if (year - g.since < 6 || keyed(x.seed, 'claim', fam.id, year) >= 0.016) continue;
+    if (year - g.since < 6 || keyed(x.seed, 'claim', fam.id, year) >= 0.005) continue;
     let c: Person | null = null;
     for (const id of fam.members) {
       const p = personOf(x, id)!;
@@ -1484,9 +1492,10 @@ function obituary(x: Ctx, p: Person, year: number, at: Settlement): void {
   const a = ageOf(p, year);
   const done = p.roles.filter((r) => r.role === 'inventor' || r.role === 'explorer' || r.role === 'priest' || r.role === 'founder' || r.role === 'rebel' || r.role === 'general');
   const first = h.firsts.grave === undefined && a >= 14;
-  if (!first && !p.epithet && !done.length) return;
+  // Remembered: the first grave, anyone with a name earned, and those who found or taught something.
+  if (!first && !p.epithet && !done.some((r) => r.role === 'inventor' || r.role === 'priest' || r.role === 'explorer')) return;
   const what = (r: (typeof done)[number]): string =>
-    r.role === 'inventor' ? `who gave the world ${L(r.of!)}` : r.role === 'explorer' ? `who first crossed the water to ${L(r.of!)}` : r.role === 'priest' ? `who first taught ${L(r.of!)}`
+    r.role === 'inventor' ? (h.discoveries[h.index[r.of!].idx].finds[0].by === p.id ? `who gave the world ${L(r.of!)}` : `who worked out ${L(r.of!)} unaided`) : r.role === 'explorer' ? `who first crossed the water to ${L(r.of!)}` : r.role === 'priest' ? `who first taught ${L(r.of!)}`
     : r.role === 'founder' ? `who founded ${L(r.of!)}` : r.role === 'rebel' ? `who raised ${L(r.of!)}` : `who led the hosts of ${L(r.of!)}`;
   const text = `${L(p.id)}${done.length ? `, ${what(done[0])},` : ` of ${L(p.family)}`} ${HOW_DIED[p.cause ?? 'age']} at ${L(at.id)}, ${a < 1 ? 'an infant' : `${a} years old`}.${first ? ` ${cap(she(p))} was laid in the earth with ${her(p)} tools beside ${herself(p)}.` : ''}`;
   emit(x, year, 'person-died', [p.id, at.id, p.family, ...done.map((r) => r.of!)], at.cell, text, 8 + (p.epithet ? 10 : 0) + Math.min(12, done.length * 6), first ? 'grave' : undefined);
@@ -1499,10 +1508,10 @@ function passing(x: Ctx, p: Person, year: number, cause: DeathCause): void {
   const led = p.leads >= 0 ? S[p.leads] : null;
   const since = led ? (p.roles.find((r) => r.role === 'leader' && r.to === null)?.from ?? year) : year;
   die(x, p, year, cause);
-  inventorDied(x, p, year);
+  const told = inventorDied(x, p, year);
   if (p.rules >= 0) return; // the realm's own turn sees the empty throne
   if (!led || led.ended !== null) {
-    obituary(x, p, year, s);
+    if (!told) obituary(x, p, year, s);
     return;
   }
   // The head of a town: the eldest grown child takes their place, or the town goes without.
@@ -1511,7 +1520,10 @@ function passing(x: Ctx, p: Person, year: number, cause: DeathCause): void {
     moveHousehold(x, next, led.idx, year);
     lead(x, led, next, year);
   }
-  if (led.state >= 0) {
+  const first = h.firsts.grave === undefined;
+  const founder = p.roles.some((r) => r.role === 'founder' && r.of === led.id);
+  if (told) return;
+  if (led.state >= 0 || (!first && !p.epithet && !founder && (year - since < 15 || h.states.length > 0))) {
     obituary(x, p, year, s);
     return;
   }
@@ -1521,7 +1533,7 @@ function passing(x: Ctx, p: Person, year: number, cause: DeathCause): void {
   }`;
   const ids = [p.id, led.id, p.family];
   if (next) ids.push(next.id);
-  emit(x, year, 'person-died', ids, led.cell, text, h.states.length === 0 ? 18 : 9, h.firsts.grave === undefined ? 'grave' : undefined);
+  emit(x, year, 'person-died', ids, led.cell, text, h.states.length === 0 ? 18 : 9, first ? 'grave' : undefined);
 }
 
 /** A match for someone who must marry: a spare son or daughter of another house, in the same town, a neighbouring one, or a neighbouring court. */
@@ -1546,6 +1558,9 @@ function match(x: Ctx, p: Person, year: number): Person | null {
     if (a < 16 || a > 45 || Math.abs(a - ageOf(p, year)) > 18) continue;
     const qs = S[q.home].state;
     if (qs >= 0 && h.states[qs].heirP === i) continue;
+    // A fresh wrong between two houses is not mended by a wedding.
+    const g = grudgeBetween(x, p.fam, q.fam);
+    if (g && year - g.g.since < 20) continue;
     const close = q.home === p.home || home.adj.includes(q.home) || (near !== null && qs >= 0 && near.has(qs) && h.states[qs].capital === q.home);
     if (!close) continue;
     const score = 0.2 + keyed(x.seed, 'match', p.id, q.id);
@@ -1565,7 +1580,8 @@ function marry(x: Ctx, p: Person, year: number): void {
     return;
   }
   const here = S[p.home], there = S[q.home];
-  const feud = grudgeBetween(x, p.fam, q.fam);
+  const old = grudgeBetween(x, p.fam, q.fam);
+  const feud = old && year - old.g.since >= 20 ? old : null;
   const stP = here.state >= 0 ? h.states[here.state] : null, stQ = there.state >= 0 ? h.states[there.state] : null;
   const headQ = stQ && stQ !== stP ? ruler(x, stQ) : there.leader >= 0 ? h.people[there.leader] : null;
   const kq = headQ && headQ !== q ? kinWord(x, q, headQ) : '';
@@ -1576,9 +1592,10 @@ function marry(x: Ctx, p: Person, year: number): void {
   // Told when it joins two camps, two courts, or two houses with a score to settle; otherwise it is only in the family tree.
   const courts = !!stP && !!stQ && stP !== stQ && (p.rules >= 0 || stP.heirP === p.idx);
   const camps = !stP && (p.leads >= 0 || here.leader >= 0);
-  if (!courts && !camps && !feud && h.firsts.wedding !== undefined) return;
+  if (!(courts && p.rules >= 0 && stP!.members.length >= 5) && !(camps && h.states.length < 6) && !feud && h.firsts.wedding !== undefined) return;
   let text: string;
-  if (courts) text = `${titled(x, p)}${p.rules >= 0 ? '' : `, heir`} of ${L(stP!.id)} married ${L(q.id)}${kq && !kq.startsWith('kins') ? `, ${kq} of ${titled(x, headQ!)} of ${L(stQ!.id)}` : ` of ${L(q.family)}, from ${L(there.id)}`}.`;
+  if (!courts && p.rules >= 0) text = `${titled(x, p)} of ${L(stP!.id)} married ${L(q.id)} of ${L(q.family)}${here === there ? '' : `, from ${L(there.id)}`}.`;
+  else if (courts) text = `${titled(x, p)}${p.rules >= 0 ? '' : `, heir`} of ${L(stP!.id)} married ${L(q.id)}${kq && !kq.startsWith('kins') ? `, ${kq} of ${titled(x, headQ!)} of ${L(stQ!.id)}` : ` of ${L(q.family)}, from ${L(there.id)}`}.`;
   else if (here === there) text = `${L(p.id)} of ${L(p.family)} and ${L(q.id)} of ${L(q.family)} were wed at ${L(here.id)}, and two families that had shared one fire became one kin.`;
   else text = `${L(q.id)} of ${L(q.family)} left ${L(there.id)} to marry ${L(p.id)} of ${L(p.family)} at ${L(here.id)}${camps ? ', and the two places counted each other kin from then on' : ''}.`;
   if (feud) {
@@ -1600,15 +1617,19 @@ function challenge(x: Ctx, s: Settlement, p: Person, year: number): void {
     if (!q || c.traits[AMBITION] > q.traits[AMBITION] || (c.traits[AMBITION] === q.traits[AMBITION] && c.id < q.id)) q = c;
   }
   if (!q) return;
-  const since = p.roles.find((r) => r.role === 'leader' && r.to === null)?.from ?? year;
+  const st = p.rules >= 0 ? h.states[p.rules] : null;
+  const since = st ? st.since : (p.roles.find((r) => r.role === 'leader' && r.to === null)?.from ?? year);
   const sp = p.traits[CHARISMA] + p.traits[COURAGE] + 50 * keyed(x.seed, 'challenge-a', s.id, year);
   const sq = q.traits[AMBITION] + q.traits[COURAGE] + 50 * keyed(x.seed, 'challenge-b', s.id, year) - 12;
   const [win, lose] = sq > sp ? [q, p] : [p, q];
   const place = s.rank >= 2 ? 'in the hall' : 'at the fire';
-  let text = `${L(q.id)} of ${L(q.family)} challenged ${L(p.id)}, who had led ${L(s.id)} for ${years(year - since)}, ${place}. ${sq > sp ? `The people went with ${L(q.id)}` : `The people stood by ${L(p.id)}`}.`;
+  let text = `${L(q.id)} of ${L(q.family)} challenged ${st ? `${titleIn(st, p)} ${L(p.id)}` : L(p.id)}, who had led ${L(s.id)} for ${years(year - since)}, ${place}. ${sq > sp ? `The people went with ${L(q.id)}` : `The people stood by ${L(p.id)}`}.`;
   const ids = [q.id, p.id, s.id, q.family, p.family];
   const winHouse = familyOf(x, win);
-  if (win === q) lead(x, s, q, year);
+  if (win === q && st) {
+    uncrown(x, st, year, 'deposed');
+    crown(x, st, q, year);
+  } else if (win === q) lead(x, s, q, year);
   let cell = s.cell;
   if (win === p && lo(p, MERCY, 30)) {
     die(x, lose, year, 'killed');
@@ -1659,6 +1680,12 @@ function peopleYear(x: Ctx, year: number): void {
     }
     if (a < 16) continue;
     if (p.spouse < 0) {
+      if (!p.line && a < 40 && !p.marriedIn) {
+        // The eldest child of whoever heads a town or a realm is expected to carry the line on.
+        const par = personOf(x, p.father), mar = personOf(x, p.mother);
+        const head = par && alive(par) && (par.rules >= 0 || par.leads >= 0) ? par : mar && alive(mar) && (mar.rules >= 0 || mar.leads >= 0) ? mar : null;
+        if (head && lineOf(x, head)[0] === p) p.line = true;
+      }
       if (p.line && a <= 52 && hot(x, p.key, year, P.JOIN) < 0.22) marry(x, p, year);
     } else if (p.female && a <= 42) {
       const sp = P_[p.spouse];
@@ -1670,35 +1697,42 @@ function peopleYear(x: Ctx, year: number): void {
         if (hot(x, p.key, year, P.LEAVE) < 0.02) passing(x, p, year, 'childbirth');
       }
     }
-    if (p.leads >= 0 && s.state < 0 && s.idx === p.leads && hot(x, p.key, year, P.CHALLENGE) < (lo(p, CHARISMA, 40) ? 0.03 : 0.014)) challenge(x, s, p, year);
+    const chief = p.rules >= 0 && h.states[p.rules].members.length === 1 && h.states[p.rules].since < year && h.states[p.rules].war < 0;
+    if (((p.leads >= 0 && s.state < 0 && s.idx === p.leads) || chief) && hot(x, p.key, year, P.CHALLENGE) < (lo(p, CHARISMA, 40) ? 0.03 : 0.014) * (chief ? 0.6 : 1)) challenge(x, s, p, year);
   }
 }
 
 /** Hold the caps: in any one realm (or free town), and in the whole world, the least needed pass out of the record. */
 function holdCaps(x: Ctx, year: number): void {
   const h = x.h, S = h.settlements, live = h.live, caps = h.settings.notables;
-  live.living = live.living.filter((i) => alive(h.people[i]));
-  const count = new Map<number, number>();
-  let over = live.living.length > caps.total;
+  const group = (p: Person): number => {
+    const s = S[p.home];
+    return s.state >= 0 ? s.state : h.states.length + s.idx;
+  };
+  // Count first; nearly every year nothing is over and that is all there is to do.
+  const count = x.heads, at = x.headsAt;
+  let n = 0, over = false;
   for (const i of live.living) {
-    const s = S[h.people[i].home];
-    const g = s.state >= 0 ? s.state : -2 - s.idx;
-    const c = (count.get(g) ?? 0) + 1;
-    count.set(g, c);
-    if (c > caps.perState) over = true;
+    const p = h.people[i];
+    if (!alive(p)) continue;
+    n++;
+    const g = group(p);
+    if (at[g] !== year) {
+      at[g] = year;
+      count[g] = 0;
+    }
+    if (++count[g] > caps.perState) over = true;
   }
-  if (!over) return;
+  if (!over && n <= caps.total) return;
+  live.living = live.living.filter((i) => alive(h.people[i]));
   const ranked = live.living.map((i) => ({ p: h.people[i], r: relevance(x, h.people[i], year) })).sort((a, b) => a.r - b.r || (a.p.id < b.p.id ? -1 : 1));
-  let total = live.living.length;
   for (const { p } of ranked) {
     if (p.rules >= 0) continue;
-    const s = S[p.home];
-    const g = s.state >= 0 ? s.state : -2 - s.idx;
-    const c = count.get(g)!;
-    if (c <= caps.perState && total <= caps.total) continue;
+    const g = group(p);
+    if (count[g] <= caps.perState && n <= caps.total) continue;
     fade(x, p, year);
-    count.set(g, c - 1);
-    total--;
+    count[g]--;
+    n--;
   }
   live.living = live.living.filter((i) => alive(h.people[i]));
 }
@@ -1806,8 +1840,8 @@ function famine(x: Ctx, year: number): void {
   if (st) ids.push(st.id);
   emit(
     x, year, 'famine', ids, centre.cell,
-    `The rains failed${st ? ` in ${L(st.id)}` : ''}. Famine struck ${L(centre.id)} and ${hit.size - 1} ${hit.size === 2 ? 'town' : 'towns'} round it${emptied ? `; ${emptied} did not survive` : ''}.`,
-    20 + Math.min(32, hit.size * 1.6), 'famine',
+    `The rains failed${st ? ` in ${L(st.id)}` : ''}. Famine struck ${L(centre.id)}${hit.size > 1 ? ` and ${hit.size - 1} ${hit.size === 2 ? 'town' : 'towns'} round it` : ''}${emptied ? `; ${emptied} did not survive` : ''}.`,
+    (hit.size < 5 ? 10 : 20) + Math.min(32, hit.size * 1.6), 'famine',
   );
 }
 
@@ -2367,13 +2401,13 @@ function tick(x: Ctx): void {
     const now = ruler(x, st);
     const n = st.members.length;
     const reign = y - st.since;
-    if (reign === 40) giveEpithet(x, now, y, 'old', 0.8);
-    else if (reign === 25 && !now.deeds.wars && hi(now, MERCY, 55)) giveEpithet(x, now, y, 'good', 0.6);
+    if (reign === 45) giveEpithet(x, now, y, 'old', 0.6);
+    else if (reign === 25 && !now.deeds.wars && hi(now, MERCY, 60) && n >= 3) giveEpithet(x, now, y, 'good', 0.4);
     const child = ageOf(now, y) < 16;
     if (!st.law && n >= 3 && !child && S[st.capital].know & KNOWS.writing && (hi(now, MERCY, 58) || hi(now, CUNNING, 62)) && hot(x, st.key, y, P.LAW) < 0.03) {
       st.law = true;
       const firstLaw = h.firsts.law === undefined;
-      emit(
+      if (firstLaw || st.tier >= 2) emit(
         x, y, 'law-written', [st.id, now.id, S[st.capital].id, now.family], S[st.capital].cell,
         `${titled(x, now)} of ${L(st.id)} had the customs of the realm written down and set up in the market of ${L(S[st.capital].id)}, so that no judge could bend them.${giveEpithet(x, now, y, 'law', firstLaw ? 0.9 : 0.3)}`,
         22 + Math.min(20, n), 'law',

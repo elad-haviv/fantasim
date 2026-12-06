@@ -30,13 +30,13 @@ const DEFS: Def[] = [
   { kind: 'farming', name: 'farming', need: 0, pop: 0, ease: 0.5, did: ['kept back seed through the winter and sowed it in spring', 'cleared a plot by the water and planted what had only been gathered before'] },
   { kind: 'pottery', name: 'pottery', need: 0, pop: 0, ease: 0.35, did: ['found that clay left in the fire turned to stone, and made pots to keep grain dry', 'fired the first clay jars'] },
   { kind: 'herding', name: 'herding', need: 0, pop: 0, ease: 0.3, did: ['penned the wild herds instead of hunting them', 'raised orphaned kids by hand until there was a flock'] },
-  { kind: 'sailing', name: 'sailing', need: 0, pop: 250, ease: 0.3, did: ['stretched a hide on a mast and let the wind carry the boat', 'built a hull of planks that could ride the open sea'] },
-  { kind: 'bronze', name: 'bronze-working', need: BIT.pottery, pop: 600, ease: 0.22, did: ['melted green stone with grey in a potter\'s kiln and poured the first bronze', 'cast an axe-head that kept its edge'] },
-  { kind: 'writing', name: 'writing', need: BIT.farming | BIT.pottery, pop: 1500, ease: 0.2, did: ['pressed marks into clay to count the granary, and then to set down words', 'made a sign for every sound of the tongue'] },
-  { kind: 'masonry', name: 'masonry', need: BIT.bronze, pop: 1500, ease: 0.2, did: ['cut stone to fit without mortar and raised a wall that stood', 'built the first arch'] },
-  { kind: 'iron', name: 'ironworking', need: BIT.bronze, pop: 2500, ease: 0.12, did: ['drove a furnace hot enough to draw iron from red earth', 'forged a blade from bog iron that bit through bronze'] },
-  { kind: 'coinage', name: 'coinage', need: BIT.bronze | BIT.writing, pop: 6000, ease: 0.12, did: ['stamped lumps of metal with the mark of the town, each of one weight', 'struck the first coins'] },
-  { kind: 'medicine', name: 'medicine', need: BIT.writing, pop: 9000, ease: 0.1, did: ['wrote down which herbs healed and which killed, and taught it', 'opened a house where the sick were tended and their sicknesses recorded'] },
+  { kind: 'sailing', name: 'sailing', need: 0, pop: 600, ease: 0.12, did: ['stretched a hide on a mast and let the wind carry the boat', 'built a hull of planks that could ride the open sea'] },
+  { kind: 'bronze', name: 'bronze-working', need: BIT.pottery, pop: 2000, ease: 0.1, did: ['melted green stone with grey in a potter\'s kiln and poured the first bronze', 'cast an axe-head that kept its edge'] },
+  { kind: 'writing', name: 'writing', need: BIT.farming | BIT.pottery, pop: 5000, ease: 0.07, did: ['pressed marks into clay to count the granary, and then to set down words', 'made a sign for every sound of the tongue'] },
+  { kind: 'masonry', name: 'masonry', need: BIT.bronze, pop: 6000, ease: 0.07, did: ['cut stone to fit without mortar and raised a wall that stood', 'built the first arch'] },
+  { kind: 'iron', name: 'ironworking', need: BIT.bronze | BIT.masonry, pop: 9000, ease: 0.035, did: ['drove a furnace hot enough to draw iron from red earth', 'forged a blade from bog iron that bit through bronze'] },
+  { kind: 'coinage', name: 'coinage', need: BIT.bronze | BIT.writing, pop: 15000, ease: 0.035, did: ['stamped lumps of metal with the mark of the town, each of one weight', 'struck the first coins'] },
+  { kind: 'medicine', name: 'medicine', need: BIT.writing | BIT.coinage, pop: 22000, ease: 0.03, did: ['wrote down which herbs healed and which killed, and taught it', 'opened a house where the sick were tended and their sicknesses recorded'] },
 ];
 /** Crafts that need hands to pass them on: a shrunken town forgets them. */
 const CRAFTS = BIT.bronze | BIT.writing | BIT.masonry | BIT.iron | BIT.coinage | BIT.medicine;
@@ -46,7 +46,7 @@ const FEED = new Float32Array(1 << DISCOVERY_KINDS.length);
 /** How much harder a realm fights for what its capital knows. */
 const ARMS = new Float32Array(1 << DISCOVERY_KINDS.length);
 for (let m = 0; m < FEED.length; m++) {
-  FEED[m] = (m & BIT.farming ? 1.15 : 1) * (m & BIT.herding ? 1.06 : 1) * (m & BIT.pottery ? 1.04 : 1) * (m & BIT.iron ? 1.06 : 1) * (m & BIT.coinage ? 1.04 : 1) * (m & BIT.medicine ? 1.03 : 1);
+  FEED[m] = 0.8 * (m & BIT.farming ? 1.15 : 1) * (m & BIT.herding ? 1.06 : 1) * (m & BIT.pottery ? 1.04 : 1) * (m & BIT.iron ? 1.06 : 1) * (m & BIT.coinage ? 1.04 : 1) * (m & BIT.medicine ? 1.03 : 1);
   ARMS[m] = 1 + (m & BIT.bronze ? 0.12 : 0) + (m & BIT.iron ? 0.18 : 0);
 }
 export const feedOf = (mask: number): number => FEED[mask];
@@ -90,17 +90,20 @@ export function forgetAll(x: Ctx, s: Settlement, year: number): void {
 }
 
 /** The discoverer has died. If the craft never left a small town, it may die too. */
-export function inventorDied(x: Ctx, p: Person, year: number): void {
+export function inventorDied(x: Ctx, p: Person, year: number): boolean {
   const h = x.h;
+  let told = false;
   for (const r of p.roles) {
     if (r.role !== 'inventor' || !r.of) continue;
     const d = h.discoveries[h.index[r.of].idx];
     const s = h.settlements[p.home];
     const bit = 1 << d.idx;
-    if (d.known !== 1 || !(s.know & bit) || s.ended !== null || s.pop >= 700 || keyed(x.seed, 'secret', p.id, d.id) >= 0.55) continue;
+    if (d.known > 2 || !(s.know & bit) || s.ended !== null || s.pop >= 4000 || keyed(x.seed, 'secret', p.id, d.id) >= 0.5) continue;
     setKnow(x, s, s.know & ~bit, year);
     lostToWorld(x, s, d.idx, year, `${L(p.id)} of ${L(s.id)} died without teaching anyone, and ${L(d.id)} died with ${p.female ? 'her' : 'him'}.`);
+    told = true;
   }
+  return told;
 }
 
 /** The most curious grown notable who lives in a town, if any is curious enough to count. */
@@ -126,7 +129,7 @@ export function learnYear(x: Ctx, s: Settlement, other: Settlement | null, year:
   const h = x.h;
   // From a neighbour: the lowest rung they have and we lack. Roads carry it faster.
   if (other && other.know & ~s.know) {
-    if (hot(x, s.key, year, P.LEARN) < (s.routes ? 0.14 : 0.06)) {
+    if (hot(x, s.key, year, P.LEARN) < (s.routes ? 0.05 : 0.02)) {
       let miss = other.know & ~s.know;
       if (!h.fields.coast[s.cell]) miss &= ~BIT.sailing;
       const bit = miss & -miss;
@@ -144,16 +147,16 @@ export function learnYear(x: Ctx, s: Settlement, other: Settlement | null, year:
     }
   }
   // Afresh.
-  const u = hot(x, s.key, year, P.DISCOVER);
-  if (u < 0.0026 * RANK_RATE[s.rank]) {
+  // Looked at one year in four, to keep the yearly round short. The first three rungs come quickly to anyone.
+  if (((s.key + year) & 3) === 0 && hot(x, s.key, year, P.DISCOVER) < 0.006 * RANK_RATE[s.rank] * ((s.know & 7) !== 7 ? 3 : 1)) {
     for (let i = 0; i < DEFS.length; i++) {
       const def = DEFS[i], bit = 1 << i;
       if (s.know & bit || (s.know & def.need) !== def.need || s.pop < def.pop) continue;
       if (def.kind === 'sailing' && !h.fields.coast[s.cell]) continue;
       if ((def.kind === 'bronze' || def.kind === 'iron') && h.fields.ore[s.cell] < 0.18) continue;
       const d = h.discoveries[i];
-      // What the world already knows is far likelier to arrive along a road than to be found twice.
-      if (keyed(x.seed, 'find', s.id, year, i) >= def.ease * (d.known ? 0.25 : 1)) continue;
+      // Whether it is known in far countries makes no difference here: a town finds what it is ready to find.
+      if (keyed(x.seed, 'find', s.id, year, i) >= def.ease) continue;
       discover(x, s, d, def, year, room);
       break;
     }

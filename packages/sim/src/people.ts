@@ -3,7 +3,7 @@
  * wedding, a death, a new role, an epithet, a grudge). What people decide to do is in
  * `engine.ts`; this file never draws from anything but the seed and the ids involved.
  */
-import { hashString, keyed, keyedInt } from '@fantasim/core';
+import { hash3, hashString, keyed, keyedInt } from '@fantasim/core';
 import { L, freshName, keyOf, mark, type Ctx } from './ctx';
 import { cap, personName, regnal, root } from './names';
 import type { DeathCause, Family, Grudge, Person, Role, Settlement, State, Trait } from './types';
@@ -71,12 +71,21 @@ export function addPerson(x: Ctx, o: NewPerson): Person | null {
   if (father || mother) {
     const line = [father, mother].flatMap((q) => (q ? [personOf(x, q.father), personOf(x, q.mother)] : []));
     const namesake = line.filter((g) => g && g.female === female)[keyedInt(2, x.seed, 'namesake-which', id)] ?? null;
-    if (namesake && keyed(x.seed, 'namesake', id) < 0.5) given = namesake.given;
+    if (namesake && keyed(x.seed, 'namesake', id) < 0.4) given = namesake.given;
   }
-  if (!given) given = personName(cu.sound, `${cu.id}|${female ? 'f' : 'm'}|${keyedInt(36, x.seed, 'given', id)}`);
+  // No two in one household share a name.
+  const taken = new Set<string>();
+  for (const q of [father, mother]) if (q) {
+    taken.add(q.given);
+    for (const c of q.children) taken.add(h.people[h.index[c].idx].given);
+  }
+  if (taken.has(given)) given = '';
+  const slot = keyedInt(36, x.seed, 'given', id);
+  for (let k = 0; !given || (taken.has(given) && k < 36); k++) given = personName(cu.sound, `${cu.id}|${female ? 'f' : 'm'}|${(slot + k) % 36}`);
   const traits: number[] = [];
+  const key = keyOf(x, id);
   for (let i = 0; i < 8; i++) {
-    const own = 50 + (keyed(x.seed, 'trait', id, i) + keyed(x.seed, 'trait-b', id, i) - 1) * 48;
+    const own = 50 + ((hash3(key, i, 901, x.seed) + hash3(key, i, 902, x.seed)) / 4294967296 - 1) * 48;
     const mid = father || mother ? ((father ? father.traits[i] : 50) + (mother ? mother.traits[i] : 50)) / 2 : own;
     traits.push(father || mother ? 50 + 0.6 * (mid - 50) + 0.85 * (own - 50) : own);
   }
@@ -92,8 +101,8 @@ export function addPerson(x: Ctx, o: NewPerson): Person | null {
     cell: s.cell, died: null, cause: null, faded: null, family: '', marriedIn: !!o.marriedIn,
     father: father ? father.id : null, mother: mother ? mother.id : null, spouses: [], children: [],
     culture: cu.id, faith: s.faith >= 0 ? h.faiths[s.faith].id : null, homeT: [o.now, s.idx], traits, roles: [], epithet: null, epithetYear: null,
-    key: keyOf(x, id), styled: given, dies, home: s.idx, spouse: -1, fam: -1, rules: -1, leads: -1, line: false,
-    want: 1 + keyedInt(4, x.seed, 'want', id), deeds: {},
+    key, styled: given, dies, home: s.idx, spouse: -1, fam: -1, rules: -1, leads: -1, line: false,
+    want: 2 + keyedInt(3, x.seed, 'want', id), deeds: {},
   };
   h.people.push(p);
   h.index[id] = { kind: 'person', idx: p.idx };
@@ -214,7 +223,16 @@ const EPITHETS: Record<string, string[]> = {
 export function giveEpithet(x: Ctx, p: Person, year: number, deed: keyof typeof EPITHETS, chance = 1): string {
   if (p.epithet || !alive(p) || keyed(x.seed, 'epithet?', p.id, deed) >= chance) return '';
   const pool = EPITHETS[deed];
-  let e = pool[keyedInt(pool.length, x.seed, 'epithet', p.id, deed)];
+  const start = keyedInt(pool.length, x.seed, 'epithet', p.id, deed);
+  // Not the name a namesake of the same house already bears.
+  const borne = new Set<string>();
+  for (const id of familyOf(x, p).members) {
+    const q = x.h.people[x.h.index[id].idx];
+    if (q.epithet && q.given === p.given) borne.add(q.epithet);
+  }
+  let e = pool[start];
+  for (let k = 1; k < pool.length && borne.has(e); k++) e = pool[(start + k) % pool.length];
+  if (borne.has(e)) return '';
   if (e === 'the Scribe-King' && p.female) e = 'the Lawgiver';
   p.epithet = e;
   p.epithetYear = year;
@@ -235,7 +253,7 @@ export function wed(x: Ctx, a: Person, b: Person): void {
 /** A husband or wife from among the uncounted: tracked from now on, as one who married into the house. */
 export function commonerSpouse(x: Ctx, p: Person, year: number): Person | null {
   const s = x.h.settlements[p.home];
-  const a = Math.max(17, Math.min(ageOf(p, year) - 2 + keyedInt(5, x.seed, 'spouse-age', p.id, year), 38));
+  const a = Math.max(17, Math.min(ageOf(p, year) - 2 + keyedInt(5, x.seed, 'spouse-age', p.id, year), 30));
   const sp = addPerson(x, { home: s, born: year - a, now: year, origin: `spouse|${p.id}|${year}`, female: !p.female, family: familyOf(x, p), marriedIn: true });
   if (sp) wed(x, p, sp);
   return sp;
