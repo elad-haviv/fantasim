@@ -8,7 +8,7 @@ import type { Terrain } from '@fantasim/terrain';
 /** What the simulator reads from a built planet. A whole `Terrain` from `@fantasim/terrain` fits. */
 export type SimTerrain = Pick<Terrain, 'mesh' | 'elev' | 'temp' | 'moist' | 'biome' | 'flux' | 'down' | 'rivers'>;
 
-export type EntityKind = 'settlement' | 'state' | 'culture' | 'faith' | 'ruler' | 'war' | 'landmark';
+export type EntityKind = 'settlement' | 'state' | 'culture' | 'faith' | 'person' | 'family' | 'war' | 'landmark' | 'discovery';
 
 /** A name and the year it came into use. An entity's `names` list is in order of year. */
 export interface NameSpan {
@@ -49,6 +49,8 @@ export interface Settlement {
   stateT: Timeline;
   cultureT: Timeline;
   faithT: Timeline;
+  /** What its people knew over time: a mask with one bit per entry of `DISCOVERY_KINDS`. */
+  knowT: Timeline;
   /** Population at `founded`, then at every later year that is a multiple of `POP_STEP`. */
   popT: number[];
   /** The values at `history.year` (or at `ended`). */
@@ -56,8 +58,12 @@ export interface Settlement {
   state: number;
   culture: number;
   faith: number;
+  /** The discoveries known here now, as a mask. */
+  know: number;
 
   // ---- the engine's working state; nothing a view needs ----
+  /** The notable person who leads the town, as a position in `history.people`, or -1. */
+  leader: number;
   key: number;
   k0: number;
   adj: number[];
@@ -88,7 +94,7 @@ export interface State {
   heir: string | null;
   /** A stable colour hint, 0 to 1 round the colour wheel, derived from the id. */
   hue: number;
-  /** Capital (a settlement) and ruler over time. */
+  /** Capital (a settlement) and ruler (a person) over time. */
   capitalT: Timeline;
   rulerT: Timeline;
   /** Its rank over time: a position in `STATE_TIERS`. */
@@ -110,6 +116,13 @@ export interface State {
   regnal: Record<string, number>;
   titles: number;
   peak: number;
+  /** People, as positions in `history.people`, or -1: who rules for a child, who leads the host, who is next in line. */
+  regent: number;
+  general: number;
+  heirP: number;
+  /** The year the present ruler came to the throne, and whether the realm has written law. */
+  since: number;
+  law: boolean;
 }
 
 export interface PeopleTraits {
@@ -151,6 +164,8 @@ export interface Culture {
   sound: Sound;
   hearth: number;
   lastSplit: number;
+  /** Discoveries any of its towns has known, as a mask. */
+  knows: number;
 }
 
 export interface Faith {
@@ -177,29 +192,157 @@ export interface Faith {
   lastSplit: number;
 }
 
-export const TRAITS = ['ambitious', 'cautious', 'pious', 'cruel', 'just', 'cunning', 'brave', 'weak'] as const;
+/** The eight inborn traits. Each is a number from 0 to 100; 50 is ordinary. */
+export const TRAITS = ['courage', 'cunning', 'ambition', 'piety', 'greed', 'mercy', 'curiosity', 'charisma'] as const;
 export type Trait = (typeof TRAITS)[number];
+/** The word for a low and for a high value of each trait. */
+export const TRAIT_WORDS: Record<Trait, [low: string, high: string]> = {
+  courage: ['timid', 'brave'], cunning: ['guileless', 'cunning'], ambition: ['content', 'ambitious'], piety: ['worldly', 'pious'],
+  greed: ['open-handed', 'greedy'], mercy: ['cruel', 'merciful'], curiosity: ['incurious', 'curious'], charisma: ['charmless', 'well loved'],
+};
 
-export interface Ruler {
-  /** `r:<state id>:<year of accession>`. */
+export const ROLES = [
+  'ruler', 'regent', 'heir', 'consort', 'leader', 'general', 'priest', 'founder', 'rebel', 'inventor', 'explorer', 'claimant',
+] as const;
+export type Role = (typeof ROLES)[number];
+
+/** Something a person was, from a year to a year. */
+export interface RoleSpan {
+  role: Role;
+  from: number;
+  /** Null while it lasts. */
+  to: number | null;
+  /** Id of what the role is about: the state ruled, the town led or founded, the faith taught, the discovery made. */
+  of: string | null;
+  /** For a reign: how it ended. */
+  end?: 'died' | 'deposed' | 'fell' | 'killed';
+}
+
+export type DeathCause = 'age' | 'sickness' | 'battle' | 'plague' | 'killed' | 'executed' | 'childbirth';
+
+/**
+ * A notable person, tracked by name. Everyone else is counted in their town. Rulers are people;
+ * so are their families, the leaders of the first camps, generals, prophets, rebels, inventors
+ * and explorers.
+ */
+export interface Person {
+  /** `p:<cell of birth>:<year of birth>:<tag>`, where the tag is a hash of who bore them or what raised them up. */
   id: string;
   idx: number;
-  /** With the regnal number, without the title: "Asha II". */
-  name: string;
-  /** "King", "Queen", "Chief"...: the highest rank held so far in the reign. A view gives the title as it was in its year. */
-  title: string;
+  /** The given name alone. */
+  given: string;
+  /** The name over time: the given name, then with a regnal number from the accession ("Asha II"), then with an epithet from the year after it was earned ("Asha II the Cruel"). */
+  names: NameSpan[];
   female: boolean;
-  /** Id of the state. */
-  state: string;
-  from: number;
-  /** The year the reign ended, or null while it lasts. */
-  to: number | null;
-  end: 'died' | 'deposed' | 'fell' | null;
-  /** One or two. */
-  traits: Trait[];
+  born: number;
+  /** Id of the settlement they were born in, and its cell. */
+  bornAt: string | null;
+  cell: number;
+  died: number | null;
+  cause: DeathCause | null;
+  /** The year the chronicle lost sight of them while they lived: a minor line that is no longer tracked. */
+  faded: number | null;
+  /** Id of their house. Someone who married in belongs to the house they married into. */
+  family: string;
+  marriedIn: boolean;
+  /** Ids. A founder of a house, and anyone who married in from among the uncounted, has no parents on record. */
+  father: string | null;
+  mother: string | null;
+  spouses: string[];
+  /** The year of each marriage, in step with `spouses`. Someone who entered the record already married has the year they entered it. */
+  weds: number[];
+  children: string[];
+  /** Ids of the culture and faith they were born into. */
+  culture: string;
+  faith: string | null;
+  /** Where they lived over time: positions in `history.settlements`. */
+  homeT: Timeline;
+  /** Eight numbers from 0 to 100, in the order of `TRAITS`. */
+  traits: number[];
+  roles: RoleSpan[];
+  /** "the Cruel", "Chainbreaker": earned by a deed, in `epithetYear`. */
+  epithet: string | null;
+  epithetYear: number | null;
 
   // ---- engine ----
+  key: number;
+  /** The given name with its regnal number. */
+  styled: string;
   dies: number;
+  home: number;
+  /** The living spouse, a position in `people`, or -1. */
+  spouse: number;
+  fam: number;
+  /** The state ruled and the town led, as positions, or -1. */
+  rules: number;
+  leads: number;
+  /** May have children who are tracked: a ruler, a leader, an heir, a claimant. */
+  line: boolean;
+  /** How many children they hope for. */
+  want: number;
+  /** Tallies of what they did, by a short key. */
+  deeds: Record<string, number>;
+}
+
+/** An old wrong one house holds against another. It outlives the people who began it. */
+export interface Grudge {
+  /** Id of the house it is held against. */
+  against: string;
+  since: number;
+  kind: 'usurped' | 'conquered' | 'killed' | 'passed-over' | 'challenged';
+  /** A few words, with names as `[[id]]`: "the taking of the hall of [[s:..]]". */
+  cause: string;
+  /** Id of the state whose throne or land was lost, and of the town it centres on, if any. */
+  seat: string | null;
+  town: string | null;
+  /** The year it was avenged or laid to rest, or null while it stands. */
+  settled: number | null;
+}
+
+/** A house: everyone descended from one founder, with those who married in. */
+export interface Family {
+  /** `h:<the founder's id without its p:>`. */
+  id: string;
+  idx: number;
+  names: NameSpan[];
+  /** Id of the founder. */
+  founder: string;
+  founded: number;
+  /** Id of the settlement it began in. */
+  origin: string | null;
+  /** Id of the house it branched from: a passed-over heir who went their own way founds a cadet house. */
+  parent: string | null;
+  hue: number;
+  /** Ids of everyone who ever belonged to it, in order of joining. */
+  members: string[];
+  grudges: Grudge[];
+  /** The year its last tracked member died or passed out of the record, or null. */
+  ended: number | null;
+
+  // ---- engine ----
+  key: number;
+  living: number;
+}
+
+/** The ladder of discoveries, lowest rung first. A settlement's `know` mask has bit `i` set for entry `i`. */
+export const DISCOVERY_KINDS = [
+  'farming', 'pottery', 'herding', 'sailing', 'bronze', 'writing', 'masonry', 'iron', 'coinage', 'medicine',
+] as const;
+export type DiscoveryKind = (typeof DISCOVERY_KINDS)[number];
+
+/** One rung of the ladder. All of them are in `history.discoveries` from the start; `finds` is empty until someone makes it. */
+export interface Discovery {
+  /** `d:<kind>`. */
+  id: string;
+  idx: number;
+  kind: DiscoveryKind;
+  names: NameSpan[];
+  /** Every time it was worked out afresh: by whom (a person), where (a settlement), when. The first is the discovery; later ones did not know of it. */
+  finds: { by: string; at: string; year: number }[];
+  /** Years in which the last town that knew it lost it. */
+  lost: number[];
+  /** How many living settlements know it now. */
+  known: number;
 }
 
 export interface War {
@@ -261,7 +404,9 @@ export const EVENT_KINDS = [
   'settlement-sacked', 'settlement-joined',
   'state-founded', 'state-renamed', 'state-union', 'state-conquered', 'state-collapsed', 'state-breakaway', 'state-ended',
   'capital-moved',
-  'ruler-succeeded', 'ruler-coup',
+  'ruler-succeeded', 'ruler-coup', 'succession-disputed', 'regency', 'dynasty-ended', 'heir-departed', 'restoration',
+  'person-died', 'wedding', 'leader-challenged', 'law-written',
+  'discovery', 'discovery-spread', 'discovery-lost',
   'war-declared', 'battle', 'war-ended',
   'culture-split', 'culture-ended',
   'faith-founded', 'faith-adopted', 'faith-schism', 'faith-ended',
@@ -276,6 +421,8 @@ export const FIRSTS = [
   'settlement', 'town', 'city', 'great-city', 'colony', 'state', 'kingdom', 'empire', 'war', 'conquest', 'coup',
   'breakaway', 'collapse', 'union', 'faith', 'schism', 'road', 'sea-lane', 'plague', 'famine', 'eruption', 'wonder',
   'ruin', 'culture-split',
+  'grave', 'wedding', 'challenge', 'rival-camp', 'dispute', 'regency', 'dynasty-end', 'restoration', 'law', 'peace',
+  'farming', 'pottery', 'herding', 'sailing', 'bronze', 'writing', 'masonry', 'iron', 'coinage', 'medicine', 'lost-knowledge',
 ] as const;
 export type First = (typeof FIRSTS)[number];
 
@@ -342,6 +489,8 @@ export interface Stats {
   cultures: number[];
   faiths: number[];
   wars: number[];
+  /** Living people tracked by name. */
+  people: number[];
 }
 
 export interface PinStatus {
@@ -378,7 +527,11 @@ export interface History {
   states: State[];
   cultures: Culture[];
   faiths: Faith[];
-  rulers: Ruler[];
+  /** Everyone ever tracked by name, in order of first being recorded, and their houses. */
+  people: Person[];
+  families: Family[];
+  /** The ladder of discoveries: always all of `DISCOVERY_KINDS`, in that order. */
+  discoveries: Discovery[];
   wars: War[];
   landmarks: Landmark[];
   routes: Route[];
@@ -420,6 +573,10 @@ export interface Live {
   pinBroken: Record<string, string>;
   /** Battlefield landmark on a cell, as a position in `landmarks`. */
   battlefields: Record<string, number>;
+  /** Living tracked people, as positions in `people`. */
+  living: number[];
+  /** Houses with a claim to press, as positions in `families`. */
+  claims: number[];
 }
 
 // ---- what a view of one year holds ----
@@ -441,14 +598,47 @@ export interface SettlementView {
   faith: string | null;
   state: string | null;
   capital: boolean;
+  /** The discoveries known here: a mask over `DISCOVERY_KINDS`. */
+  know: number;
 }
 
 export interface RulerView {
   id: string;
   name: string;
   title: string;
-  traits: Trait[];
+  /** One or two words for the traits that stand out: "ambitious", "cruel". */
+  traits: string[];
   from: number;
+}
+
+/** A living notable person in one year. */
+export interface PersonView {
+  id: string;
+  idx: number;
+  name: string;
+  female: boolean;
+  age: number;
+  /** What they chiefly are this year, or null for kin with no office. */
+  role: Role | null;
+  /** How to call them: "Queen", "Heir", "General", "Daughter of King Doran". */
+  title: string;
+  /** Ids. */
+  home: string | null;
+  state: string | null;
+  family: string;
+  epithet: string | null;
+}
+
+export interface DiscoveryView {
+  id: string;
+  kind: DiscoveryKind;
+  name: string;
+  /** The year it was first made, who made it and where (ids); null while nobody has. */
+  year: number | null;
+  by: string | null;
+  at: string | null;
+  /** How many settlements know it this year. */
+  known: number;
 }
 
 export interface StateView {
@@ -522,9 +712,13 @@ export interface YearView {
   faiths: GroupView[];
   landmarks: LandmarkView[];
   routes: RouteView[];
+  /** Living notable people, the most prominent first. */
+  people: PersonView[];
+  /** The ladder of discoveries as it stood. */
+  discoveries: DiscoveryView[];
   cells: CellLayers;
   densityMax: number;
   /** `history.events.slice(0, eventCount)` are the events up to and including this year. */
   eventCount: number;
-  totals: { pop: number; settlements: number; states: number; cultures: number; faiths: number; wars: number };
+  totals: { pop: number; settlements: number; states: number; cultures: number; faiths: number; wars: number; people: number };
 }

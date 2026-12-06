@@ -1,13 +1,13 @@
 import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { nameOf, viewAt, type History } from '@fantasim/sim';
+import { nameOf, viewAt, type History, type YearView } from '@fantasim/sim';
 import type { Terrain } from '@fantasim/terrain';
 import { StatsChart } from './Chart';
 import { Chronicle, Name, Sentence } from './Chronicle';
 import { Drawer } from './Drawer';
 import { Spine } from './Spine';
 import {
-  eventPartsOf, CATEGORIES, EventIndex, KIND_LABEL, ZOOMS, buildRows, castAt, categoryOf, cellOf, describe, filterEvents, kindOf, lifespan, short, whatChanged, whole,
-  type CategoryId, type Change, type Zoom,
+  eventPartsOf, CAST_MODES, CATEGORIES, EventIndex, KIND_LABEL, ZOOMS, buildRows, castAt, categoryOf, cellOf, describe, filterEvents, kindOf, lifespan, short, whatChanged, whole,
+  type CastMode, type CategoryId, type Change, type Zoom,
 } from './model';
 import './narrative.css';
 
@@ -29,9 +29,10 @@ interface Prefs {
   sideOpen: boolean;
   zoom: Zoom;
   noSpoilers: boolean;
+  cast: CastMode;
 }
 const PREFS_KEY = 'fantasim.narrative.v1';
-const DEFAULT_PREFS: Prefs = { size: 0, sideW: 340, sideOpen: true, zoom: 'years', noSpoilers: false };
+const DEFAULT_PREFS: Prefs = { size: 0, sideW: 340, sideOpen: true, zoom: 'years', noSpoilers: false, cast: 'rulers' };
 const SCALES = [1, 1.12, 1.26] as const;
 const SIZE_NAMES = ['Small', 'Medium', 'Large'] as const;
 const SIDE_MIN = 280, SIDE_MAX = 620;
@@ -58,13 +59,14 @@ const ZOOM_HELP: Record<Zoom, string> = {
   decades: 'Notable entries, under a heading for each decade',
   centuries: 'Only the entries that belong in a summary, under a heading for each century',
 };
+const CAST_CAP = 60;
 const hueColor = (hue: number) => `hsl(${Math.round(hue * 360)} 48% 40%)`;
 
 /** The Narrative workspace: the chronicle as a scrolling annal, with the cast, followed threads, what changed and the numbers over time beside it. */
 export function Narrative({ history, year, onYear, onShowOnMap, running }: NarrativeProps) {
   const [prefs, setPrefs] = useState<Prefs>(() => {
     const p = loadJson(PREFS_KEY, DEFAULT_PREFS);
-    return { ...p, size: ([0, 1, 2] as const).includes(p.size) ? p.size : 0, zoom: ZOOMS.includes(p.zoom) ? p.zoom : 'years', sideW: Math.max(SIDE_MIN, Math.min(SIDE_MAX, Number(p.sideW) || 340)) };
+    return { ...p, size: ([0, 1, 2] as const).includes(p.size) ? p.size : 0, zoom: ZOOMS.includes(p.zoom) ? p.zoom : 'years', cast: CAST_MODES.includes(p.cast) ? p.cast : 'rulers', sideW: Math.max(SIDE_MIN, Math.min(SIDE_MAX, Number(p.sideW) || 340)) };
   });
   const set = useCallback((patch: Partial<Prefs>) => setPrefs((p) => {
     const next = { ...p, ...patch };
@@ -119,7 +121,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
   // The view of the year feeds the cast, the threads and the drawer. It may lag a quick scroll by a frame or two; the chronicle never waits for it.
   const slowYear = useDeferredValue(year);
   const view = useMemo(() => viewAt(h, slowYear), [h, slowYear, h.year < slowYear ? h.year : 0]); // eslint-disable-line react-hooks/exhaustive-deps
-  const cast = useMemo(() => castAt(view), [view]);
+  const cast = useMemo(() => castAt(view, prefs.cast), [view, prefs.cast]);
   const catCounts = useMemo(() => {
     const out: Partial<Record<CategoryId, number>> = {};
     for (const e of h.events) {
@@ -288,33 +290,47 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
               </p>
             </div>
           ) : (
-            <div className="nv-cast" aria-label={`Rulers living in year ${year}. Click one to follow.`}>
-              <span className="nv-label nv-cast-label">
-                On the thrones
-                <br />
-                in year {year}
-              </span>
-              {cast.length === 0 && <span className="nv-cast-none">No one rules yet. The first states are still to come.</span>}
-              {cast.slice(0, 40).map((c) => (
-                <button
-                  key={c.id}
-                  type="button"
-                  className={`nv-cm${followed.has(c.id) ? ' on' : ''}`}
-                  aria-pressed={followed.has(c.id)}
-                  onClick={() => toggleFollow(c.id)}
-                  title={`${c.title} ${c.name} of ${c.stateName}, ${c.years} ${c.years === 1 ? 'year' : 'years'} on the throne. ${followed.has(c.id) ? 'Following: click to stop.' : 'Click to follow.'}`}
-                  style={{ ['--c' as string]: hueColor(c.hue) }}
-                >
-                  <i aria-hidden="true">{c.name.charAt(0)}</i>
-                  <span>
-                    <b>{c.name}</b>
-                    <small>{c.stateName.charAt(0).toUpperCase() + c.stateName.slice(1)}</small>
-                    <small>
-                      {c.title}, {c.years === 0 ? 'crowned this year' : `${c.years} ${c.years === 1 ? 'year' : 'years'} on the throne`}
-                    </small>
-                  </span>
-                </button>
-              ))}
+            <div className="nv-cast" aria-label={`${prefs.cast === 'rulers' ? 'Rulers' : 'Notable people'} living in year ${year}. Click one to open their entry.`}>
+              <div className="nv-cast-head">
+                <span className="nv-label">
+                  {prefs.cast === 'rulers' ? 'On the thrones' : 'Living and notable'}
+                  <br />
+                  in year {year}
+                </span>
+                <div className="seg" role="group" aria-label="Who to show">
+                  <button type="button" className={prefs.cast === 'rulers' ? 'on' : ''} aria-pressed={prefs.cast === 'rulers'} onClick={() => set({ cast: 'rulers' })} title="Only those who sit on a throne">
+                    Rulers
+                  </button>
+                  <button type="button" className={prefs.cast === 'notable' ? 'on' : ''} aria-pressed={prefs.cast === 'notable'} onClick={() => set({ cast: 'notable' })} title="Everyone the chronicle tracks by name: rulers, heirs, generals, leaders of camps, preachers, their families">
+                    Everyone notable
+                  </button>
+                </div>
+              </div>
+              {cast.length === 0 && (
+                <span className="nv-cast-none">{prefs.cast === 'rulers' ? (view.people.length ? `No one rules yet. ${view.people.length} notable ${view.people.length === 1 ? 'person lives' : 'people live'}: see Everyone notable.` : 'No one rules yet.') : 'No one is known by name yet.'}</span>
+              )}
+              {cast.slice(0, CAST_CAP).map((c) => {
+                const place = c.stateName || c.homeName;
+                const line = c.role === 'ruler' ? `${c.title}, ${c.years === 0 ? 'crowned this year' : `${c.years} ${c.years === 1 ? 'year' : 'years'} on the throne`}` : `${c.title}, aged ${c.age}`;
+                return (
+                  <button
+                    key={c.id}
+                    type="button"
+                    className={`nv-cm${followed.has(c.id) ? ' on' : ''}${followed.has(c.house) ? ' kin' : ''}${open === c.id ? ' open' : ''}`}
+                    onClick={() => openEntry(c.id)}
+                    title={`${c.name}: ${line}${place ? `, ${place}` : ''}. ${followed.has(c.id) ? 'Followed. ' : ''}Click to open the entry, with the family tree.`}
+                    style={{ ['--c' as string]: hueColor(c.hue) }}
+                  >
+                    <i aria-hidden="true">{c.name.charAt(0)}</i>
+                    <span>
+                      <b>{c.name}</b>
+                      <small>{place ? place.charAt(0).toUpperCase() + place.slice(1) : 'No fixed home'}</small>
+                      <small>{line}</small>
+                    </span>
+                  </button>
+                );
+              })}
+              {cast.length > CAST_CAP && <span className="nv-cast-none">and {cast.length - CAST_CAP} more</span>}
             </div>
           )}
           <Chronicle
@@ -391,7 +407,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
                   <span className="nv-count">{followed.size || ''}</span>
                 </header>
                 {followed.size === 0 ? (
-                  <p className="nv-hint">Nothing yet. Click a ruler above the chronicle, or a name in it and then Follow, to pin its thread here.</p>
+                  <p className="nv-hint">Nothing yet. Open a person above the chronicle, or any name in it, and choose Follow to pin its thread here. Follow a house to keep its whole line in view.</p>
                 ) : (
                   <ul className="nv-threads">
                     {[...followed].map((id) => {
@@ -437,6 +453,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
                 )}
               </section>
               <WhatChanged history={h} year={slowYear} upTo={upTo === null ? null : slowYear} grown={h.year} onOpen={openEntry} onYear={onYear} />
+              <Discoveries view={view} history={h} onOpen={openEntry} onYear={onYear} />
               <section>
                 <header>
                   <h3>Over time</h3>
@@ -557,6 +574,8 @@ const WhatChanged = memo(function WhatChanged({ history: h, year, upTo, onOpen, 
             {names('Wars ended', change.warsEnded)}
             {names('New peoples', change.peoplesNew)}
             {names('New faiths', change.faithsNew)}
+            {names('Discoveries', change.discoveries)}
+            {names('Notable deaths', change.deaths)}
             {change.accessions > 0 && (
               <div className="nv-ch-row">
                 <dt>
@@ -595,6 +614,62 @@ const WhatChanged = memo(function WhatChanged({ history: h, year, upTo, onOpen, 
             </>
           )}
         </>
+      )}
+    </section>
+  );
+});
+
+/** The ladder of discoveries in the year being read: what is known, in how many settlements, who found it and when. */
+const Discoveries = memo(function Discoveries({ view, history: h, onOpen, onYear }: { view: YearView; history: History; onOpen: (id: string) => void; onYear: (y: number) => void }) {
+  const found = view.discoveries.filter((d) => d.year !== null);
+  const unknown = view.discoveries.filter((d) => d.year === null);
+  const total = view.settlements.length;
+  return (
+    <section>
+      <header>
+        <h3>Discoveries</h3>
+        <span className="nv-count">
+          {found.length} of {view.discoveries.length} by year {view.year}
+        </span>
+      </header>
+      {found.length === 0 ? (
+        <p className="nv-hint">Nothing has been worked out yet. People gather, hunt and move with the seasons.</p>
+      ) : (
+        <ul className="nv-disc">
+          {found.map((d) => (
+            <li key={d.id} className={d.known === 0 ? 'lost' : ''}>
+              <div className="nv-disc-top">
+                <button type="button" className="nv-thread-name" onClick={() => onOpen(d.id)} title="Open the entry: where it is known, who found it">
+                  {d.name.charAt(0).toUpperCase() + d.name.slice(1)}
+                </button>
+                <span className="nv-disc-n">{d.known === 0 ? 'lost: known nowhere' : `known in ${d.known} of ${total}`}</span>
+              </div>
+              <span className="nv-known-bar" aria-hidden="true">
+                <i style={{ width: `${total ? (100 * d.known) / total : 0}%` }} />
+              </span>
+              <p>
+                <button type="button" className="nv-y" onClick={() => onYear(d.year!)} title={`Go to year ${d.year}`}>
+                  {d.year}
+                </button>
+                {d.by && (
+                  <>
+                    {' '}by <Name id={d.by} onOpen={onOpen}>{nameOf(h, d.by, Math.max(view.year, d.year!))}</Name>
+                  </>
+                )}
+                {d.at && (
+                  <>
+                    {' '}at <Name id={d.at} onOpen={onOpen}>{nameOf(h, d.at, d.year!)}</Name>
+                  </>
+                )}
+              </p>
+            </li>
+          ))}
+        </ul>
+      )}
+      {unknown.length > 0 && found.length > 0 && (
+        <p className="nv-hint">
+          Not yet known to anyone: {unknown.map((d) => d.name).join(', ')}.
+        </p>
       )}
     </section>
   );

@@ -252,7 +252,8 @@ export function Chronicle(p: ChronicleProps) {
       }
       const ev = h.events[r.i];
       const cat = CATEGORY[categoryOf(ev.kind)];
-      const mine = p.followed.size > 0 && idsOf(ev).some((id) => p.followed.has(id));
+      // A followed house lights up whatever names one of its people.
+      const mine = p.followed.size > 0 && idsOf(ev).some((id) => p.followed.has(id) || (h.index[id]?.kind === 'person' && p.followed.has(h.people[h.index[id].idx].family)));
       out.push(
         <div
           key={ev.id}

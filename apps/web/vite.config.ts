@@ -5,5 +5,6 @@ export default defineConfig({
   base: './',
   plugins: [react()],
   worker: { format: 'es' },
-  build: { target: 'es2022', sourcemap: true },
+  // shader-bench.html is a diagnostic page for slow shader builds; it is not linked from the app.
+  build: { target: 'es2022', sourcemap: true, rollupOptions: { input: { main: 'index.html', bench: 'shader-bench.html' } } },
 });

@@ -4,7 +4,8 @@ import { createHistory, eventText, runTo, viewAt, type History } from '@fantasim
 import { buildTerrain } from '@fantasim/terrain';
 import {
   CATEGORIES, EventIndex, ZOOM_FLOOR, buildRows, castAt, categoryOf, cellOf, densityBins, describe as describeEntity, entityFacts, entityTimeline,
-  filterEvents, idsOf, lifespan, niceMax, partsOf, rowForYear, rulersOf, short, whatChanged, yearTicks,
+  dynastyTree, filterEvents, grudgesOf, idsOf, kinAround, knownWhere, lifespan, niceMax, partsOf, rowForYear, rulersOf, short, traitBars, whatChanged, yearTicks,
+  type TreeNode,
 } from '../src/narrative/model';
 
 // The same small planet the simulator's own tests use: quick to build, and busy enough by year 600.
@@ -139,7 +140,7 @@ describe('sentences', () => {
 });
 
 describe('entities', () => {
-  const state = h.states.find((s) => s.ended !== null && h.rulers.filter((r) => r.state === s.id).length > 1) ?? h.states[0];
+  const state = h.states.find((s) => s.ended !== null && s.rulerT.length > 4) ?? h.states[0];
   it('tells a state from its founding to its end, in order', () => {
     const t = entityTimeline(h, state.id);
     expect(t[0]).toMatchObject({ year: state.founded, tone: 'begin' });
@@ -162,7 +163,7 @@ describe('entities', () => {
   });
   it('has a timeline and facts for every kind of entity', () => {
     const view = viewAt(h, 400);
-    for (const id of [h.settlements[0].id, h.states[0].id, h.cultures[0].id, h.faiths[0]?.id, h.rulers[0].id, h.wars[0]?.id, h.landmarks[0].id]) {
+    for (const id of [h.settlements[0].id, h.states[0].id, h.cultures[0].id, h.faiths[0]?.id, h.people[0].id, h.families[0].id, h.discoveries[0].id, h.wars[0]?.id, h.landmarks[0].id]) {
       if (!id) continue;
       expect(entityTimeline(h, id).length).toBeGreaterThan(0);
       expect(entityFacts(h, id, view).facts.length).toBeGreaterThan(0);
@@ -196,13 +197,104 @@ describe('the cast', () => {
     expect(cast.length).toBe(view.states.filter((s) => s.ruler).length);
     expect(cast.length).toBeGreaterThan(0);
     for (const c of cast) {
-      const r = h.rulers[h.index[c.id].idx];
-      expect(r.state).toBe(c.state);
-      expect(c.years).toBe(400 - r.from);
-      expect(r.from <= 400 && (r.to === null || r.to >= 400)).toBe(true);
+      const p = h.people[h.index[c.id].idx];
+      const reign = p.roles.find((r) => r.role === 'ruler' && r.of === c.state && r.from <= 400 && (r.to === null || r.to > 400))!;
+      expect(reign).toBeTruthy();
+      expect(c.years).toBe(400 - reign.from);
+      expect(c.role).toBe('ruler');
     }
     for (let i = 1; i < cast.length; i++) expect(cast[i].pop).toBeLessThanOrEqual(cast[i - 1].pop);
     expect(castAt(viewAt(h, 0))).toEqual([]);
+  });
+  it('lists everyone notable when asked, rulers among them', () => {
+    const view = viewAt(h, 400);
+    const all = castAt(view, 'notable');
+    expect(all.length).toBe(view.people.length);
+    expect(all.length).toBeGreaterThan(castAt(view).length);
+    expect(new Set(all.map((c) => c.id)).size).toBe(all.length);
+    for (const c of castAt(view)) expect(all.some((x) => x.id === c.id)).toBe(true);
+    // The first camps have leaders long before anyone has a throne.
+    expect(castAt(viewAt(h, 1), 'notable').length).toBeGreaterThan(0);
+  });
+});
+
+describe('people and houses', () => {
+  const ruler = h.people.find((p) => p.father && p.children.length > 1 && p.roles.some((r) => r.role === 'ruler'))!;
+  it('tells a life in order, from birth', () => {
+    const t = entityTimeline(h, ruler.id);
+    expect(t[0]).toMatchObject({ year: ruler.born, tone: 'begin' });
+    for (let i = 1; i < t.length; i++) expect(t[i].year).toBeGreaterThanOrEqual(t[i - 1].year);
+    expect(t.filter((m) => m.tone === 'ruler').length).toBe(ruler.roles.filter((r) => r.role === 'ruler').length);
+    if (ruler.died !== null) expect(t[t.length - 1]).toMatchObject({ year: ruler.died, tone: 'end' });
+    for (const m of t) for (const p of partsOf(h, m.text, m.year)) expect(p.text.includes('[[')).toBe(false);
+    expect(lifespan(h, ruler.id)).toEqual({ from: ruler.born, to: ruler.died ?? ruler.faded });
+    expect(describeEntity(h, ruler.id, viewAt(h, ruler.born + 30))).toContain(String(ruler.born));
+  });
+  it('gathers the kin round a person, and hides the unborn', () => {
+    const k = kinAround(h, ruler.id, h.year);
+    expect(k.father?.id ?? null).toBe(ruler.father);
+    expect(k.children.map((c) => c.id).sort()).toEqual(ruler.children.slice().sort());
+    for (let i = 1; i < k.children.length; i++) expect(k.children[i].born).toBeGreaterThanOrEqual(k.children[i - 1].born);
+    expect(k.siblings.every((s) => s.id !== ruler.id)).toBe(true);
+    expect(kinAround(h, ruler.id, ruler.born, ruler.born).children).toEqual([]);
+    const bars = traitBars(ruler.traits);
+    expect(bars.length).toBe(8);
+    for (const b of bars) expect(b.word).not.toBe('');
+  });
+  it('draws a whole house from its founder, each person once', () => {
+    const big = h.families.slice().sort((a, b) => b.members.length - a.members.length)[0];
+    const tree = dynastyTree(h, big.id, h.year);
+    expect(tree.root!.id).toBe(big.founder);
+    const seen = new Set<string>();
+    const walk = (n: TreeNode) => {
+      expect(seen.has(n.id)).toBe(false);
+      seen.add(n.id);
+      for (const c of n.children) {
+        expect(c.depth).toBe(n.depth + 1);
+        walk(c);
+      }
+    };
+    walk(tree.root!);
+    expect(seen.size).toBe(tree.count);
+    expect(tree.generations).toBeGreaterThan(1);
+    // Everyone born into the house is in its tree.
+    for (const m of big.members) {
+      const p = h.people[h.index[m].idx];
+      if (!p.marriedIn) expect(seen.has(m)).toBe(true);
+    }
+    expect(dynastyTree(h, big.id, h.year, h.people[h.index[big.founder].idx].born).count).toBe(1);
+    expect(dynastyTree(h, 'nope', 0).root).toBeNull();
+  });
+  it('threads a house through everything its people did', () => {
+    const fam = h.families.find((f) => f.id === ruler.family)!;
+    const mine = new Set(index.of(fam.id));
+    for (const i of index.of(ruler.id)) expect(mine.has(i)).toBe(true);
+    expect(mine.size).toBeGreaterThanOrEqual(index.of(ruler.id).length);
+    const list = index.of(fam.id);
+    for (let k = 1; k < list.length; k++) expect(list[k]).toBeGreaterThan(list[k - 1]);
+  });
+  it('lists the grudges of a house from both sides', () => {
+    const holder = h.families.find((f) => f.grudges.length > 0)!;
+    const g = holder.grudges[0];
+    expect(grudgesOf(h, holder.id).held.length).toBe(holder.grudges.length);
+    expect(grudgesOf(h, g.against).against.some((x) => x.holder === holder.id && x.since === g.since)).toBe(true);
+    expect(grudgesOf(h, holder.id, g.since - 1).held.some((x) => x.since === g.since)).toBe(false);
+  });
+});
+
+describe('discoveries', () => {
+  it('says where a discovery is known, adding up to the view', () => {
+    const view = viewAt(h, 500);
+    for (const d of view.discoveries) {
+      const where = knownWhere(h, d.id, view);
+      expect(where.reduce((n, w) => n + w.known, 0)).toBe(d.known);
+      expect(where.reduce((n, w) => n + w.total, 0)).toBe(view.settlements.length);
+    }
+    const found = view.discoveries.find((d) => d.year !== null)!;
+    const f = entityFacts(h, found.id, view);
+    expect(f.facts.find((x) => x.label === 'Found by')!.id).toBe(found.by);
+    expect(categoryOf('discovery')).toBe('knowledge');
+    expect(categoryOf('wedding')).toBe('lives');
   });
 });
 
@@ -227,7 +319,10 @@ describe('what changed', () => {
       expect(b.states.find((s) => s.id === r.state)?.ruler?.id ?? null).toBe(r.now);
       expect(r.was).not.toBe(r.now);
     }
-    expect(c.accessions).toBe(h.rulers.filter((r) => r.from > 200 && r.from <= 500).length);
+    let reigns = 0;
+    for (const st of h.states) for (let i = 0; i < st.rulerT.length; i += 2) if (st.rulerT[i + 1] >= 0 && st.rulerT[i] > 200 && st.rulerT[i] <= 500) reigns++;
+    expect(c.accessions).toBe(reigns);
+    expect(c.discoveries.length).toBe(h.discoveries.filter((d) => d.finds.length && d.finds[0].year > 200 && d.finds[0].year <= 500).length);
     expect(c.warsBegun.length).toBe(h.wars.filter((w) => w.start > 200 && w.start <= 500).length);
   });
   it('picks the events that mattered most, in order', () => {

@@ -2,9 +2,9 @@ import { describe, expect, it } from 'vitest';
 import { SIMULATOR_VERSION, cleanSim, newBody, type Authored, type SimSettings } from '@fantasim/core';
 import { buildTerrain } from '@fantasim/terrain';
 import {
-  EVENT_KINDS, POP_STEP, cellAngle, cellLonLat, createHistory, entityOf, eventParts, eventText, eventsUpTo, hashEvents, hashHistory,
-  hashView, makeSound, nameOf, personName, placeName, popAt, runTo, runToAsync, setRenames, viewAt, viewTransferables,
-  type History, type Timeline,
+  DISCOVERY_KINDS, EVENT_KINDS, POP_STEP, TRAITS, cellAngle, cellLonLat, createHistory, entityOf, eventParts, eventText, eventsUpTo, familyOf, hashEvents,
+  hashHistory, hashView, kinOf, makeSound, nameOf, personName, placeName, popAt, roleAt, runTo, runToAsync, setRenames, traitWords, viewAt, viewTransferables,
+  type History, type Person, type Timeline,
 } from '../src';
 
 // A small planet keeps the tests quick: about 1,200 land cells.
@@ -89,7 +89,7 @@ describe('what a history holds', () => {
     expect(v.totals.states).toBeGreaterThan(2);
     expect(long.wars.length).toBeGreaterThan(3);
     expect(long.faiths.length).toBeGreaterThan(0);
-    expect(long.rulers.length).toBeGreaterThan(long.states.length);
+    expect(long.people.length).toBeGreaterThan(long.states.length);
     expect(long.landmarks.some((l) => l.kind === 'sea')).toBe(true);
     expect(long.landmarks.some((l) => l.kind === 'peak')).toBe(true);
     expect(long.landmarks.some((l) => l.kind === 'holy-site')).toBe(true);
@@ -104,7 +104,7 @@ describe('what a history holds', () => {
     const h = long;
     const known = (id: string | null) => id === null || h.index[id] !== undefined;
     for (const [id, ref] of Object.entries(h.index)) expect(entityOf(h, id)?.id, id).toBe(id), expect(ref.idx).toBeGreaterThanOrEqual(0);
-    const all = [...h.settlements, ...h.states, ...h.cultures, ...h.faiths, ...h.rulers, ...h.wars, ...h.landmarks];
+    const all = [...h.settlements, ...h.states, ...h.cultures, ...h.faiths, ...h.people, ...h.families, ...h.discoveries, ...h.wars, ...h.landmarks];
     expect(new Set(all.map((e) => e.id)).size).toBe(all.length);
     expect(Object.keys(h.index).length).toBe(all.length);
     for (const ev of h.events) {
@@ -133,12 +133,11 @@ describe('what a history holds', () => {
     for (const s of h.states) {
       expect(known(s.parent) && known(s.heir)).toBe(true);
       inRange(s.capitalT, h.settlements.length);
-      inRange(s.rulerT, h.rulers.length);
+      inRange(s.rulerT, h.people.length);
       if (s.ended === null) expect(s.members.length).toBeGreaterThan(0);
     }
     for (const c of h.cultures) expect(known(c.parent)).toBe(true);
     for (const f of h.faiths) expect(known(f.parent) && known(f.holySite)).toBe(true);
-    for (const r of h.rulers) expect(h.index[r.state]?.kind).toBe('state');
     for (const w of h.wars) {
       expect(h.index[w.attacker]?.kind).toBe('state');
       expect(h.index[w.defender]?.kind).toBe('state');
@@ -154,7 +153,7 @@ describe('what a history holds', () => {
       for (const s of v.states) {
         expect(known(s.id) && known(s.capital) && known(s.culture) && known(s.faith)).toBe(true);
         expect(s.ruler, `${s.id} has a ruler in ${y}`).not.toBeNull();
-        expect(h.index[s.ruler!.id]?.kind).toBe('ruler');
+        expect(h.index[s.ruler!.id]?.kind).toBe('person');
         expect(s.capital, `${s.id} has a capital in ${y}`).not.toBeNull();
         expect(s.settlements).toBeGreaterThan(0);
         for (const id of s.atWar) expect(v.states.some((o) => o.id === id)).toBe(true);
@@ -237,7 +236,8 @@ describe('identity', () => {
       const capital = long.settlements[st.capitalT[1]];
       expect(st.id).toBe(`st:${capital.cell}:${st.founded}`);
     }
-    for (const r of long.rulers) expect(r.id).toBe(`r:${r.state}:${r.from}`);
+    for (const p of long.people) expect(p.id.startsWith(`p:${p.cell}:${p.born}:`)).toBe(true);
+    for (const f of long.families) expect(f.id).toBe('h:' + f.founder.slice(2));
     for (const w of long.wars) expect(w.id).toBe(`w:${w.attacker}:${w.start}`);
     for (const c of long.cultures) expect(c.id).toBe(`c:${c.cell}:${c.founded}`);
     for (const f of long.faiths) expect(f.id).toBe(`f:${f.cell}:${f.founded}`);
@@ -282,17 +282,209 @@ describe('identity', () => {
     const farSoon = far.filter((s) => s.founded <= 200);
     expect(far.length).toBeGreaterThan(20);
     expect(farSoon.length).toBeGreaterThan(8);
-    // For a century and a half nothing far away notices; by the end of the run a little has leaked through.
-    expect(farSoon.filter((s) => ids.has(s.id)).length).toBe(farSoon.length);
-    expect(far.filter((s) => ids.has(s.id)).length).toBeGreaterThanOrEqual(far.length * 0.85);
+    // For a century and a half next to nothing far away notices; by the end of the run a little has leaked through.
+    // (Since history-2 one far town may differ: each famine picks one centre in the whole world, so the new town can
+    // draw a famine away from another, and with named people a spared town raises its chief a generation sooner.)
+    expect(farSoon.filter((s) => ids.has(s.id)).length).toBeGreaterThanOrEqual(farSoon.length - 1);
+    expect(far.filter((s) => ids.has(s.id)).length).toBeGreaterThanOrEqual(far.length * 0.7);
     // The same towns sit at other positions in the lists now: ids do not come from the order of making.
     const moved = base.settlements.filter((s) => edited.index[s.id] && edited.index[s.id].idx !== s.idx);
     expect(moved.length).toBeGreaterThan(5);
     // And they kept their names along with their ids.
-    for (const s of farSoon) expect(nameOf(edited, s.id)).toBe(nameOf(base, s.id));
+    for (const s of farSoon) if (ids.has(s.id)) expect(nameOf(edited, s.id)).toBe(nameOf(base, s.id));
     const stateIds = new Set(edited.states.map((s) => s.id));
     const earlyStates = base.states.filter((s) => s.founded <= 160);
     expect(earlyStates.filter((s) => stateIds.has(s.id)).length).toBeGreaterThanOrEqual(earlyStates.length - 1);
+  });
+});
+
+describe('people', () => {
+  const h = long;
+  const P = (id: string): Person => h.people[h.index[id].idx];
+  const end = (p: Person): number => p.died ?? p.faded ?? Infinity;
+
+  it('tracks notable people with traits, roles and a house', () => {
+    expect(h.people.length).toBeGreaterThan(100);
+    expect(h.families.length).toBeGreaterThan(10);
+    for (const p of h.people) {
+      expect(p.traits.length).toBe(TRAITS.length);
+      for (const t of p.traits) expect(t >= 0 && t <= 100 && Number.isInteger(t)).toBe(true);
+      expect(traitWords(p.traits).length).toBeLessThanOrEqual(2);
+      expect(h.index[p.family]?.kind).toBe('family');
+      expect(familyOf(h, p.id).members).toContain(p.id);
+      expect(h.index[p.culture]?.kind).toBe('culture');
+      expect(p.names[0].name.startsWith(p.given)).toBe(true);
+      if (p.died !== null) {
+        expect(p.cause).not.toBeNull();
+        expect(p.died).toBeGreaterThanOrEqual(p.born);
+        expect(p.died - p.born).toBeLessThan(100);
+      }
+      if (p.epithet) expect(nameOf(h, p.id)).toBe(`${p.names[p.names.length - 2].name} ${p.epithet}`);
+      for (let i = 1; i < p.homeT.length; i += 2) expect(p.homeT[i]).toBeLessThan(h.settlements.length);
+    }
+    // Traits run in families: a child is nearer its parents than a stranger is.
+    let near = 0, far = 0, count = 0;
+    for (const p of h.people) {
+      const f = p.father ? P(p.father) : null, m = p.mother ? P(p.mother) : null;
+      if (!f || !m) continue;
+      const other = h.people[(p.idx * 7919 + 13) % h.people.length];
+      for (let i = 0; i < 8; i++) {
+        near += Math.abs(p.traits[i] - (f.traits[i] + m.traits[i]) / 2);
+        far += Math.abs(p.traits[i] - other.traits[i]);
+      }
+      count++;
+    }
+    expect(count).toBeGreaterThan(50);
+    expect(near).toBeLessThan(far * 0.9);
+    expect(h.people.some((p) => p.epithet)).toBe(true);
+  });
+
+  it('gives every family tree a founder and no loops', () => {
+    for (const f of h.families) {
+      const founder = P(f.founder);
+      expect(f.members[0]).toBe(f.founder);
+      if (!f.parent) expect(founder.father === null && founder.mother === null).toBe(true);
+      else expect(h.index[f.parent]?.kind).toBe('family');
+      expect(new Set(f.members).size).toBe(f.members.length);
+      for (const g of f.grudges) {
+        expect(h.index[g.against]?.kind).toBe('family');
+        expect(g.against).not.toBe(f.id);
+        expect(g.since).toBeGreaterThanOrEqual(f.founded);
+      }
+    }
+    for (const p of h.people) {
+      // Walking up by either parent always ends, at someone with no parents on record.
+      const seen = new Set<string>();
+      const up = (q: Person, depth: number): void => {
+        expect(depth).toBeLessThan(200);
+        expect(seen.has(q.id), `${p.id} is its own ancestor through ${q.id}`).toBe(false);
+        seen.add(q.id);
+        for (const id of [q.father, q.mother]) if (id) {
+          const par = P(id);
+          expect(par.children).toContain(q.id);
+          expect(par.born).toBeLessThanOrEqual(q.born - 14);
+          up(par, depth + 1);
+        }
+        seen.delete(q.id);
+      };
+      up(p, 0);
+      // By blood, a person reaches the founder of a house: their own, or the house theirs branched from.
+      let q = p, steps = 0;
+      if (p.marriedIn) {
+        expect(p.father === null && p.mother === null).toBe(true);
+        expect(p.spouses.length).toBeGreaterThan(0);
+        continue;
+      }
+      const founders = new Set(h.families.map((f) => f.founder));
+      while (!founders.has(q.id) && steps++ < 200) {
+        const next: string | null = [q.father, q.mother].find((id) => id && !P(id).marriedIn) ?? q.father ?? q.mother;
+        expect(next, `${q.id} has no way up to a founder`).not.toBeNull();
+        q = P(next!);
+      }
+      expect(founders.has(q.id)).toBe(true);
+      for (const id of p.spouses) expect(P(id).spouses).toContain(p.id);
+      for (const id of p.children) expect([P(id).father, P(id).mother]).toContain(p.id);
+      const kin = kinOf(h, p.id);
+      expect(kin.siblings).not.toContain(p.id);
+    }
+  });
+
+  it('lets no one act after death', () => {
+    for (const p of h.people) {
+      for (const r of p.roles) {
+        expect(r.from, `${p.id} ${r.role}`).toBeLessThanOrEqual(end(p));
+        if (p.died !== null || p.faded !== null) expect(r.to, `${p.id} ${r.role} is closed`).not.toBeNull();
+        if (r.to !== null) expect(r.to).toBeLessThanOrEqual(end(p));
+        if (r.of) expect(h.index[r.of], `${p.id} ${r.role} of ${r.of}`).toBeDefined();
+      }
+      for (let i = 0; i < p.homeT.length; i += 2) expect(p.homeT[i]).toBeLessThanOrEqual(end(p));
+      for (const id of p.children) {
+        const c = P(id);
+        if (c.bornAt !== null && p.died !== null) expect(c.born, `${c.id} born after ${p.id} died`).toBeLessThanOrEqual(p.died + (p.female ? 0 : 1));
+      }
+      if (p.epithetYear !== null) expect(p.epithetYear).toBeLessThanOrEqual(end(p));
+    }
+    // No one rules a realm, founds a town, finds or teaches anything from the grave.
+    for (const st of h.states) {
+      for (let i = 0; i < st.rulerT.length; i += 2) {
+        const r = h.people[st.rulerT[i + 1]], from = st.rulerT[i];
+        const to = i + 2 < st.rulerT.length ? st.rulerT[i + 2] : (st.ended ?? h.year);
+        expect(from).toBeGreaterThanOrEqual(r.homeT[0]);
+        expect(end(r), `${r.id} ruled ${st.id} from ${from}`).toBeGreaterThanOrEqual(from);
+        // A dead ruler is followed in the year of the death.
+        if (r.died !== null && r.died < to) expect(r.died, `${st.id} was left to a dead ruler`).toBe(to);
+      }
+    }
+    for (const d of h.discoveries) for (const f of d.finds) expect(end(P(f.by))).toBeGreaterThanOrEqual(f.year);
+    for (const y of [50, 200, 400, 600]) {
+      const v = viewAt(h, y);
+      for (const p of v.people) {
+        const rec = P(p.id);
+        expect(rec.died === null || rec.died > y).toBe(true);
+        expect(p.age).toBe(y - rec.born);
+        expect(roleAt(rec, y)?.role ?? null).toBe(p.role);
+      }
+      for (const s of v.states) expect(v.people.some((p) => p.id === s.ruler!.id && p.role === 'ruler'), `${s.id} ruler lives in ${y}`).toBe(true);
+    }
+  });
+
+  it('holds the caps on living notables', () => {
+    const caps = h.settings.notables;
+    expect(Math.max(...h.stats.people)).toBeLessThanOrEqual(caps.total);
+    expect(h.stats.people.length).toBe(h.stats.pop.length);
+    for (let y = 0; y <= 600; y += 25) {
+      const v = viewAt(h, y);
+      expect(v.people.length).toBe(h.stats.people[y]);
+      const per = new Map<string, number>();
+      for (const p of v.people) per.set(p.state ?? 'free:' + p.home, (per.get(p.state ?? 'free:' + p.home) ?? 0) + 1);
+      for (const [g, c] of per) expect(c, `${g} in ${y}`).toBeLessThanOrEqual(caps.perState);
+    }
+    // A tight cap is held too, and dead forebears stay on record when a line fades.
+    const tight = run({ notables: { perState: 5, total: 40 } });
+    expect(Math.max(...tight.stats.people)).toBeLessThanOrEqual(40);
+    expect(tight.people.some((p) => p.faded !== null)).toBe(true);
+    for (const p of tight.people) for (const id of [p.father, p.mother]) if (id) expect(tight.index[id]?.kind).toBe('person');
+    for (const y of [100, 400]) expect(viewAt(tight, y).states.every((s) => s.ruler !== null)).toBe(true);
+  });
+
+  it('gives every discovery a discoverer, a town and a year', () => {
+    expect(h.discoveries.map((d) => d.kind)).toEqual([...DISCOVERY_KINDS]);
+    const made = h.discoveries.filter((d) => d.finds.length);
+    expect(made.length).toBeGreaterThanOrEqual(3);
+    for (const d of h.discoveries) {
+      expect(d.id).toBe(`d:${d.kind}`);
+      for (const f of d.finds) {
+        expect(h.index[f.by]?.kind).toBe('person');
+        expect(h.index[f.at]?.kind).toBe('settlement');
+        const who = P(f.by);
+        expect(who.roles.some((r) => r.role === 'inventor' && r.of === d.id && r.from === f.year)).toBe(true);
+        expect(h.events.some((e) => e.kind === 'discovery' && e.year === f.year && e.ids[0] === d.id && e.ids[1] === f.by)).toBe(true);
+      }
+      // The count kept as the run goes matches what the towns know.
+      expect(d.known).toBe(h.settlements.filter((s) => s.ended === null && s.know & (1 << d.idx)).length);
+    }
+    for (const y of [0, 150, 600]) {
+      const v = viewAt(h, y);
+      for (const d of v.discoveries) {
+        expect(d.known).toBe(v.settlements.filter((s) => s.know & (1 << h.discoveries[h.index[d.id].idx].idx)).length);
+        if (d.year === null) expect(d.known).toBe(0);
+        else expect(d.year).toBeLessThanOrEqual(y);
+      }
+    }
+    expect(viewAt(h, 0).discoveries.every((d) => d.known === 0)).toBe(true);
+    // What a town knows only ever comes from finding it, from the town its settlers left, or from a neighbour.
+    for (const s of h.settlements) for (let i = 1; i < s.knowT.length; i += 2) expect(s.knowT[i]).toBeLessThan(1 << DISCOVERY_KINDS.length);
+  });
+
+  it('starts small and marks its firsts', () => {
+    const first = (k: string) => h.events.find((e) => e.first === k);
+    expect(first('grave')).toBeDefined();
+    expect(h.events[0].kind).toBe('people-arrived');
+    expect(h.events[0].ids.some((id) => h.index[id].kind === 'person')).toBe(true);
+    // Before the first realm there are already people with names doing things.
+    const before = h.events.filter((e) => e.year < first('state')!.year && e.ids.some((id) => h.index[id].kind === 'person'));
+    expect(before.length).toBeGreaterThan(4);
+    for (const s of h.states) expect(h.index[h.people[s.rulerT[1]].id].kind).toBe('person');
   });
 });
 
@@ -441,7 +633,7 @@ describe('names', () => {
   it('are stable across runs and unique among living settlements', () => {
     const again = run();
     for (const s of base.settlements) expect(nameOf(again, s.id)).toBe(nameOf(base, s.id));
-    for (const r of base.rulers) expect(nameOf(again, r.id)).toBe(r.name);
+    for (const p of base.people) expect(nameOf(again, p.id)).toBe(nameOf(base, p.id));
     const v = viewAt(base, 400);
     expect(new Set(v.states.map((s) => s.name)).size).toBe(v.states.length);
   });

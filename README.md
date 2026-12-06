@@ -23,7 +23,7 @@ Node 20 or newer. The app needs a browser with WebGL2.
 | --- | --- |
 | `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), the universe tree, the sky and calendar, your marks on the map, the history settings, presets. |
 | `packages/terrain` | The noise stack on the CPU, the spherical cell mesh, climate, biomes, rivers. Runs in Node and in a worker. |
-| `packages/sim` | The history simulator: peoples, settlements, cultures, faiths, states, rulers, wars and landmarks over the years, as one chronicle and a view of any year. Runs in Node and in a worker. |
+| `packages/sim` | The history simulator: peoples, settlements, cultures, faiths, states, named people and their houses, discoveries, wars and landmarks over the years, as one chronicle and a view of any year. Runs in Node and in a worker. |
 | `packages/render` | The WebGL2 map shader and renderer, and the projection maths. |
 | `apps/web` | The React app: map, map tools and map layers, universe browser, breadcrumbs, planet settings, the layer stack, overlays, save and load. |
 
@@ -89,7 +89,7 @@ history as out of date until it is run again.
 `packages/core/src/simulation.ts`): the history's own seed, the start year, how far to run, how many starting peoples
 and optionally who they are (a name, a starting place, and three numbers: how fast they grow, the climate they like,
 how well they sail), switches for whole mechanics (wars, faiths, disasters, trade, culture drift, breakaways), and
-your own edits. The file records `simulator: "history-1"` next to the generator version; `simulatorChanged` says when
+your own edits. The file records `simulator: "history-2"` next to the generator version; `simulatorChanged` says when
 a file was made by another version.
 
 **One tick is one year.** Running a decade or a century is many ticks. Each year:
@@ -103,10 +103,7 @@ a file was made by another version.
 2. Faith and culture pass between neighbours. A faith arises in a town, spreads to towns that have none (and, slowly,
    to those that have another), and follows a realm's capital. A town takes its capital's culture over generations.
 3. A free town of a thousand people raises a ruler and becomes a state; smaller free towns drift into a neighbouring
-   realm. Every state has one ruler with one or two traits (ambitious, cautious, pious, cruel, just, cunning, brave,
-   weak) that tilt what the state does. Rulers die and are followed, sometimes with a passed-over heir breaking away,
-   and now and then are thrown out in a coup. States rise in rank with their size (chiefdom, principality, kingdom,
-   empire, in each culture's own words).
+   realm. States rise in rank with their size (chiefdom, principality, kingdom, empire, in each culture's own words).
 4. States go to war with neighbours they think they can beat. Each year of a war the stronger side takes border
    towns; a state that loses its last towns is conquered. Big realms are weaker than their numbers (they are spread
    thin), lose far provinces, see conquered peoples revolt, and may fall apart into successor states. Two small
@@ -116,9 +113,32 @@ a file was made by another version.
    neighbour does), roads open between neighbouring towns, a culture spread too far from its hearth may split, a
    wide faith may suffer a schism, and a very great city may raise a wonder.
 
+**People.** The notable are tracked by name; everyone else is counted in their town. A person has a sex, a birth
+and a death with its cause, a home over time, the culture and faith they were born into, parents, spouses and
+children, and eight inborn traits from 0 to 100 (courage, cunning, ambition, piety, greed, mercy, curiosity,
+charisma), each drawn partly from the parents. They hold roles over time: ruler, regent, heir, consort, leader of a
+camp, general, preacher, founder, rebel, inventor, explorer, claimant. Each of the first camps is led by the head of
+a family, and a rival family lives beside it. Rulers are people: a throne passes to the eldest child, a brother or a
+sister, or nearer kin of the house; a child on the throne has a regent; two heirs may both claim it; a house may die out; an
+ambitious captain may take the hall by night. Traits decide. An ambitious and brave ruler goes to war sooner, a
+merciful one sues for peace, a cruel one is hated in conquered towns and they rise, a pious one's seat is where a
+faith is proclaimed, a curious mind is who works out something new. A passed-over heir may lead settlers out and
+found a rival town, or raise a province in revolt. A house that was wronged keeps the grudge after everyone who saw
+it is dead: its heirs go to war over it, or come back generations later to take the seat again. Deeds earn names
+("the Cruel", "Chainbreaker", "the Navigator") that the chronicle uses from the next year on. `SimSettings.notables`
+caps how many living people are tracked, in one state and in all; the least important lines pass out of the record,
+and every tree still reaches its founder.
+
+**Discoveries.** Ten rungs, lowest first: farming, pottery, herding, sailing, bronze-working, writing, masonry,
+ironworking, coinage, medicine. Each is worked out by a named person in a named town that is big enough and knows
+what it builds on, then spreads from neighbour to neighbour (faster along roads). A people far away may work the
+same thing out for themselves. A craft can be lost when a town falls or shrinks. What a town knows changes how many
+it can feed, how hard it fights and whether its people cross open water.
+
 Landmarks come from both the land (the highest peak, the greatest river mouth, volcanoes, the widest desert and
 forest, the named seas) and the history (battlefields, ruins, holy sites, wonders). The chronicle marks firsts: the
-first town, city, state, war, empire, schism and so on.
+first town, city, state, war, empire, schism and so on, and the small ones too: the first grave, the first wedding
+between two houses, the first time a leader was challenged at the fire, each discovery.
 
 **Keyed randomness.** No draw comes from a running sequence. Each is a hash of the seed and what the draw is about
 (the entity's id, the year, the question), so the same inputs give the same history byte for byte, running to 600 at
@@ -126,7 +146,8 @@ once equals running to 300 and then to 600, and an edit in one place leaves far-
 really reach them.
 
 **Identity.** Ids come from where and when a thing began, not from the order it was made in: a settlement is
-`s:<cell>:<year>`, a state `st:<founding capital's cell>:<year>`, a ruler `r:<state>:<year>`, and so on. A rename, a
+`s:<cell>:<year>`, a state `st:<founding capital's cell>:<year>`, a person `p:<cell of birth>:<year of birth>:<tag>` (the tag is a hash of who
+bore them or what raised them up), a house `h:<its founder>`, and so on. A rename, a
 conquest, a change of rank or a moved capital keeps the id. A breakaway or a daughter culture is new and names its
 parent; in a conquest or a union the larger state lives on and the other ends, naming its heir; a collapsed state
 ends and its successors are new; a town abandoned and later resettled is a new town that names the ruin it stands on.
@@ -139,9 +160,9 @@ every sentence because the chronicle writes names as ids, or a note of your own 
 history is made again from the start (a rename needs no rerun).
 
 **Output.** A `History` is plain data: the event log (year, kind, the ids involved, place, a sentence, an importance
-from 0 to 100), a record for every settlement, state, culture, faith, ruler, war and landmark with compact timelines
+from 0 to 100), a record for every settlement, state, culture, faith, person, house, discovery, war and landmark with compact timelines
 (who held a town when, its people every five years), and the claims map as a full copy every hundred years with the
-changes in between. `viewAt(history, year)` puts one year together from those: lists for the map and the panels, and
+changes in between. `viewAt(history, year)` puts one year together from those: lists for the map and the panels (among them `view.people`, the living notable, and `view.discoveries`), and
 typed arrays per cell (state, culture, faith, people, wild life) for the overlays. Farmland, timber, ore and fishing
 do not change with time and sit in `history.fields`.
 
@@ -160,10 +181,10 @@ view.cells.state;                                  // Uint16Array, one entry per
 history.events.slice(0, view.eventCount).map((e) => eventText(history, e));
 ```
 
-Measured in Node on a 40,000-cell Continents planet with four peoples: 2,000 years in about 1.1 seconds, a year's
-view in under 2 ms on average, and about 10 MB kept (claims 1.7 MB, populations 1 MB, the chronicle about 6 MB).
+Measured in Node on a 40,000-cell Continents planet with four peoples: 2,000 years in about 1.3 to 1.7 seconds (it
+was 0.7 to 1.0 before people were tracked), and a year's view in about 1.6 ms once warm.
 
-Not in this engine yet: named people beyond rulers, family trees, discoveries, languages (names come from a simple
+Not in this engine yet: languages (names come from a simple
 sound per culture in `names.ts`, made to be replaced), soft pins, baking an era, and reruns that start from the year
 of the edit instead of from the start.
 
@@ -212,3 +233,16 @@ encyclopaedia all come later. See the design document for the plan.
 ## Deploying
 
 The app is a static site. `Dockerfile` builds it and serves it with nginx on port 80.
+
+## Recording an animation
+
+Record, on the time bar (Shift R), makes a video (WebM, or MP4 where the browser can encode H.264) or a GIF of any
+stretch of years, with the camera held still, turning slowly, or moving between two saved positions.
+
+A recording is not a capture of the screen. `apps/web/src/record` works out which year and which camera each frame
+has (`schedule.ts`, `camera.ts`), waits for that year's view from the history worker, and asks the map to draw the
+frame at the chosen size with its own renderer and ink code (`FrameHost` in `MapView.tsx`), so the frames are the same
+on a slow machine as on a fast one. While a clip is made the live map's canvas is lent to the recording and the app is
+locked; nothing of the app's state (year, camera, playing) is changed. Video goes through WebCodecs and a muxer
+(`webm-muxer`, `mp4-muxer`), or through the browser's own recorder where WebCodecs is missing (timing then is close,
+not exact); GIFs are made in a worker with `gifenc`. All three are loaded only when the panel is opened.

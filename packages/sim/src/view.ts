@@ -4,9 +4,9 @@
  */
 import { tierWords } from './names';
 import {
-  POP_STEP, RANKS, STATE_TIERS,
-  type CellLayers, type Culture, type Faith, type GroupView, type History, type Landmark, type NameSpan, type Ruler, type Settlement,
-  type SimEvent, type State, type Timeline, type War, type YearView,
+  POP_STEP, RANKS, STATE_TIERS, TRAITS, TRAIT_WORDS,
+  type CellLayers, type Culture, type Discovery, type Faith, type Family, type GroupView, type History, type Landmark, type NameSpan, type Person,
+  type PersonView, type Role, type RoleSpan, type Settlement, type SimEvent, type State, type Timeline, type War, type YearView,
 } from './types';
 
 /** The value a timeline holds in a year, or `none` before its first pair. */
@@ -20,7 +20,7 @@ export function valueAt(t: Timeline, year: number, none = -1): number {
 }
 
 /** The record behind an id, or null. */
-export function entityOf(h: History, id: string): Settlement | State | Culture | Faith | Ruler | War | Landmark | null {
+export function entityOf(h: History, id: string): Settlement | State | Culture | Faith | Person | Family | Discovery | War | Landmark | null {
   const ref = h.index[id];
   if (!ref) return null;
   switch (ref.kind) {
@@ -28,7 +28,9 @@ export function entityOf(h: History, id: string): Settlement | State | Culture |
     case 'state': return h.states[ref.idx];
     case 'culture': return h.cultures[ref.idx];
     case 'faith': return h.faiths[ref.idx];
-    case 'ruler': return h.rulers[ref.idx];
+    case 'person': return h.people[ref.idx];
+    case 'family': return h.families[ref.idx];
+    case 'discovery': return h.discoveries[ref.idx];
     case 'war': return h.wars[ref.idx];
     case 'landmark': return h.landmarks[ref.idx];
   }
@@ -57,7 +59,7 @@ export function nameOf(h: History, id: string, year = Infinity, depth = 0): stri
   if (!e) return id;
   const raw = 'names' in e ? spanAt(e.names, year) : e.name;
   if (depth > 3 || !raw.includes('[[')) return raw;
-  return raw.replace(TOKEN, (_, inner: string) => nameOf(h, inner, year, depth + 1));
+  return raw.replace(TOKEN, (_: string, inner: string) => nameOf(h, inner, year, depth + 1));
 }
 
 /** An event's sentence as plain text, with every name as it was in the event's year. */
@@ -158,10 +160,11 @@ export function viewAt(h: History, year: number): YearView {
   for (const st of h.states) if (st.founded <= year && (st.ended === null || st.ended > year)) capitalOf[st.idx] = valueAt(st.capitalT, year);
 
   const view: YearView = {
-    year, settlements: [], states: [], cultures: [], faiths: [], landmarks: [], routes: [],
+    year, settlements: [], states: [], cultures: [], faiths: [], landmarks: [], routes: [], people: [], discoveries: [],
     cells: null as unknown as CellLayers, densityMax: 0, eventCount: eventsUpTo(h, year),
-    totals: { pop: 0, settlements: 0, states: 0, cultures: 0, faiths: 0, wars: 0 },
+    totals: { pop: 0, settlements: 0, states: 0, cultures: 0, faiths: 0, wars: 0, people: 0 },
   };
+  const known = new Int32Array(h.discoveries.length);
   for (let i = 0; i < nS; i++) {
     const s = S[i];
     if (s.founded > year || (s.ended !== null && s.ended <= year)) continue;
@@ -183,8 +186,10 @@ export function viewAt(h: History, year: number): YearView {
       faCount[fa]++;
       faPop[fa] += p;
     }
+    const know = s.knowT.length ? valueAt(s.knowT, year, 0) : 0;
+    for (let m = know, b = 0; m; m >>>= 1, b++) if (m & 1) known[b]++;
     view.settlements.push({
-      id: s.id, idx: i, name: nameOf(h, s.id, year), cell: s.cell, lon: s.lon, lat: s.lat, pop: Math.round(p),
+      id: s.id, idx: i, name: nameOf(h, s.id, year), cell: s.cell, lon: s.lon, lat: s.lat, pop: Math.round(p), know,
       rank: RANKS[p >= 50000 ? 4 : p >= 10000 ? 3 : p >= 2000 ? 2 : p >= 300 ? 1 : 0],
       culture: cu >= 0 ? h.cultures[cu].id : null, faith: fa >= 0 ? h.faiths[fa].id : null, state: st >= 0 ? h.states[st].id : null,
       capital: st >= 0 && capitalOf[st] === i,
@@ -196,7 +201,7 @@ export function viewAt(h: History, year: number): YearView {
     const cap = capitalOf[st.idx];
     const capS = cap >= 0 && alive[cap] ? S[cap] : null;
     const ri = valueAt(st.rulerT, year);
-    const r = ri >= 0 ? h.rulers[ri] : null;
+    const r = ri >= 0 ? h.people[ri] : null;
     const tier = Math.max(0, valueAt(st.tierT, year, 0));
     const words = tierWords(st.titles, tier);
     const atWar: string[] = [];
@@ -208,7 +213,7 @@ export function viewAt(h: History, year: number): YearView {
     view.states.push({
       id: st.id, idx: st.idx, name: nameOf(h, st.id, year), tier: STATE_TIERS[tier], hue: st.hue,
       capital: capS ? capS.id : null,
-      ruler: r ? { id: r.id, name: nameOf(h, r.id, year), title: words[r.female ? 'female' : 'male'], traits: r.traits.slice(), from: r.from } : null,
+      ruler: r ? { id: r.id, name: nameOf(h, r.id, year), title: words[r.female ? 'female' : 'male'], traits: traitWords(r.traits), from: reignFrom(st, year) } : null,
       culture: capS && cuOf[cap] >= 0 ? h.cultures[cuOf[cap]].id : null,
       faith: capS && faOf[cap] >= 0 ? h.faiths[faOf[cap]].id : null,
       settlements: stCount[st.idx], pop: Math.round(stPop[st.idx]), atWar,
@@ -233,6 +238,28 @@ export function viewAt(h: History, year: number): YearView {
   }
   let wars = 0;
   for (const w of h.wars) if (w.start <= year && (w.end === null || w.end > year)) wars++;
+
+  // The living people the chronicle knows by name, the most prominent first.
+  const rank: number[] = [];
+  for (const p of h.people) {
+    if (p.homeT[0] > year) break;
+    if ((p.died !== null && p.died <= year) || (p.faded !== null && p.faded <= year)) continue;
+    const home = valueAt(p.homeT, year);
+    const st = home >= 0 && alive[home] ? stOf[home] : -1;
+    const role = roleAt(p, year);
+    view.people.push({
+      id: p.id, idx: p.idx, name: h.renames[p.id] || spanAt(p.names, year), female: p.female, age: year - p.born, role: role ? role.role : null,
+      title: titleAt(h, p, year, role), home: home >= 0 && alive[home] ? S[home].id : null, state: st >= 0 ? h.states[st].id : null,
+      family: p.family, epithet: p.epithetYear !== null && p.epithetYear < year ? p.epithet : null,
+    });
+    rank.push((role ? ROLE_RANK[role.role] : 20) * 1e9 - (st >= 0 ? stPop[st] : 0));
+  }
+  const order = view.people.map((_, k) => k).sort((a, b) => rank[a] - rank[b] || (view.people[a].id < view.people[b].id ? -1 : 1));
+  view.people = order.map((k) => view.people[k]);
+  for (const d of h.discoveries) {
+    const f = d.finds.length && d.finds[0].year <= year ? d.finds[0] : null;
+    view.discoveries.push({ id: d.id, kind: d.kind, name: nameOf(h, d.id, year), year: f ? f.year : null, by: f ? f.by : null, at: f ? f.at : null, known: known[d.idx] });
+  }
 
   // The per-cell layers, from who held each cell and what that settlement was then.
   const claim = claimsAt(h, year);
@@ -270,9 +297,82 @@ export function viewAt(h: History, year: number): YearView {
   view.densityMax = max;
   view.totals = {
     pop: Math.round(total), settlements: view.settlements.length, states: view.states.length, cultures: view.cultures.length,
-    faiths: view.faiths.length, wars,
+    faiths: view.faiths.length, wars, people: view.people.length,
   };
   return view;
+}
+
+// ---- people ----
+
+const ROLE_RANK: Record<Role, number> = {
+  ruler: 0, regent: 1, heir: 2, general: 3, leader: 4, claimant: 5, consort: 6, priest: 7, rebel: 8, inventor: 9, explorer: 10, founder: 11,
+};
+const ROLE_TITLE: Record<Role, string> = {
+  ruler: 'Ruler', regent: 'Regent', heir: 'Heir', general: 'General', leader: 'Leader', claimant: 'Claimant in exile', consort: 'Consort', priest: 'Preacher',
+  rebel: 'Rebel', inventor: 'Inventor', explorer: 'Explorer', founder: 'Founder',
+};
+
+/** The year the ruler of a state in a given year came to its throne. */
+function reignFrom(st: State, year: number): number {
+  let from = st.founded;
+  for (let i = 0; i < st.rulerT.length; i += 2) {
+    if (st.rulerT[i] > year) break;
+    from = st.rulerT[i];
+  }
+  return from;
+}
+
+/** What a person chiefly was in a year: the weightiest of the roles they held then, or null. */
+export function roleAt(p: Person, year: number): RoleSpan | null {
+  let best: RoleSpan | null = null;
+  for (const r of p.roles) {
+    if (r.from > year || (r.to !== null && r.to <= year)) continue;
+    if (!best || ROLE_RANK[r.role] < ROLE_RANK[best.role]) best = r;
+  }
+  return best;
+}
+
+/** How to call a person in a year: "Queen", "Heir", "Leader", "Daughter of Asha". */
+/** A person's name in a year, without the general lookup: their names hold no other names. */
+function personName(h: History, id: string, year: number): string {
+  return h.renames[id] || spanAt(h.people[h.index[id].idx].names, year);
+}
+export function titleAt(h: History, p: Person, year: number, role: RoleSpan | null = roleAt(p, year)): string {
+  if (role) {
+    if (role.role === 'ruler' && role.of && h.index[role.of]) {
+      const st = h.states[h.index[role.of].idx];
+      const w = tierWords(st.titles, Math.max(0, valueAt(st.tierT, year, 0)));
+      return p.female ? w.female : w.male;
+    }
+    return ROLE_TITLE[role.role];
+  }
+  const parent = p.father ?? p.mother;
+  if (parent) return `${p.female ? 'Daughter' : 'Son'} of ${personName(h, parent, year)}`;
+  if (p.spouses.length) return `${p.female ? 'Wife' : 'Husband'} of ${personName(h, p.spouses[0], year)}`;
+  return 'Of ' + nameOf(h, p.family, year);
+}
+
+/** The words for the traits that stand out in a person, the most marked first: "ambitious", "cruel". At most `max`. */
+export function traitWords(traits: readonly number[], max = 2): string[] {
+  return TRAITS.map((t, i) => ({ t, d: traits[i] - 50 }))
+    .filter((x) => Math.abs(x.d) >= 18)
+    .sort((a, b) => Math.abs(b.d) - Math.abs(a.d))
+    .slice(0, max)
+    .map((x) => TRAIT_WORDS[x.t][x.d > 0 ? 1 : 0]);
+}
+
+/** A person's nearest kin, as ids: parents, brothers and sisters (eldest first), spouses, children (eldest first). */
+export function kinOf(h: History, id: string): { father: string | null; mother: string | null; siblings: string[]; spouses: string[]; children: string[] } {
+  const p = h.people[h.index[id].idx];
+  const byBirth = (ids: string[]) => ids.slice().sort((a, b) => h.people[h.index[a].idx].born - h.people[h.index[b].idx].born || (a < b ? -1 : 1));
+  const sib = new Set<string>();
+  for (const par of [p.father, p.mother]) if (par) for (const c of h.people[h.index[par].idx].children) if (c !== id) sib.add(c);
+  return { father: p.father, mother: p.mother, siblings: byBirth([...sib]), spouses: p.spouses.slice(), children: byBirth(p.children) };
+}
+
+/** The house a person belongs to. */
+export function familyOf(h: History, personId: string): Family {
+  return h.families[h.index[h.people[h.index[personId].idx].family].idx];
 }
 
 /** The buffers of a view's layers, to hand to `postMessage` as its transfer list. */
@@ -341,7 +441,7 @@ export function hashHistory(h: History): string {
   x.str(h.version).num(h.cells).num(h.startYear).num(h.year).str(hashEvents(h));
   for (const s of h.settlements) {
     x.str(s.id).num(s.cell).num(s.founded).num(s.ended ?? -1e6).str(s.endCause).names(s.names).str(s.parent).str(s.refounds).str(s.pin);
-    x.list(s.stateT).list(s.cultureT).list(s.faithT).list(s.popT).num(s.pop);
+    x.list(s.stateT).list(s.cultureT).list(s.faithT).list(s.knowT).list(s.popT).num(s.pop);
   }
   for (const s of h.states) {
     x.str(s.id).num(s.founded).num(s.ended ?? -1e6).str(s.endCause).names(s.names).str(s.parent).str(s.heir);
@@ -349,7 +449,19 @@ export function hashHistory(h: History): string {
   }
   for (const c of h.cultures) x.str(c.id).num(c.founded).num(c.ended ?? -1e6).names(c.names).str(c.parent).num(c.count);
   for (const f of h.faiths) x.str(f.id).num(f.founded).num(f.ended ?? -1e6).names(f.names).str(f.parent).str(f.holySite).num(f.count);
-  for (const r of h.rulers) x.str(r.id).str(r.name).str(r.title).str(r.state).num(r.from).num(r.to ?? -1e6).str(r.end).str(r.traits.join(','));
+  for (const p of h.people) {
+    x.str(p.id).names(p.names).num(p.female ? 1 : 0).num(p.born).num(p.died ?? -1e6).str(p.cause).num(p.faded ?? -1e6).str(p.family).str(p.father).str(p.mother);
+    x.str(p.spouses.join(',')).list(p.weds).str(p.children.join(',')).list(p.homeT).list(p.traits).str(p.epithet);
+    for (const r of p.roles) x.str(r.role).num(r.from).num(r.to ?? -1e6).str(r.of).str(r.end ?? null);
+  }
+  for (const f of h.families) {
+    x.str(f.id).names(f.names).str(f.founder).str(f.parent).num(f.ended ?? -1e6).str(f.members.join(','));
+    for (const g of f.grudges) x.str(g.against).num(g.since).str(g.kind).str(g.cause).num(g.settled ?? -1e6);
+  }
+  for (const d of h.discoveries) {
+    x.str(d.id).num(d.known).list(d.lost);
+    for (const f of d.finds) x.str(f.by).str(f.at).num(f.year);
+  }
   for (const w of h.wars) x.str(w.id).str(w.name).str(w.attacker).str(w.defender).num(w.start).num(w.end ?? -1e6).str(w.result).str(w.taken.join(','));
   for (const l of h.landmarks) x.str(l.id).str(l.kind).names(l.names).num(l.cell).num(l.from).str(l.about);
   for (const r of h.routes) x.num(r.a).num(r.b).str(r.kind).num(r.from).num(r.to ?? -1e6);
@@ -364,7 +476,9 @@ export function hashHistory(h: History): string {
 export function hashView(v: YearView): string {
   const x = new Hasher();
   x.num(v.year).num(v.eventCount).num(v.densityMax);
-  for (const s of v.settlements) x.str(s.id).str(s.name).num(s.pop).str(s.culture).str(s.faith).str(s.state).num(s.capital ? 1 : 0);
+  for (const s of v.settlements) x.str(s.id).str(s.name).num(s.pop).str(s.culture).str(s.faith).str(s.state).num(s.capital ? 1 : 0).num(s.know);
+  for (const p of v.people) x.str(p.id).str(p.name).num(p.age).str(p.role).str(p.title).str(p.home).str(p.state);
+  for (const d of v.discoveries) x.str(d.id).num(d.year ?? -1e6).num(d.known);
   for (const s of v.states) x.str(s.id).str(s.name).str(s.tier).str(s.capital).str(s.ruler ? s.ruler.id : null).num(s.settlements).num(s.pop).str(s.atWar.join(','));
   for (const g of v.cultures) x.str(g.id).str(g.name).num(g.settlements).num(g.pop);
   for (const g of v.faiths) x.str(g.id).str(g.name).num(g.settlements).num(g.pop);

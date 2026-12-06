@@ -6,7 +6,7 @@
 import { keyed } from './rng';
 
 /** Bump when the same inputs would give a different history. Recorded in the world file as `simulator`. */
-export const SIMULATOR_VERSION = 'history-1';
+export const SIMULATOR_VERSION = 'history-2';
 
 /** One starting people. Deliberately small and species-neutral: it says how they live, not what they are. */
 export interface PeopleDef {
@@ -38,6 +38,12 @@ export interface SimRules {
   breakaways: boolean;
 }
 
+/** Caps on the living people tracked by name: in any one state (or free town), and in the whole world. */
+export interface NotableCaps {
+  perState: number;
+  total: number;
+}
+
 /**
  * Something the user authored. Pins are hard: the simulator makes them true, or reports them
  * as broken and carries on. Locks fix a fact (a name, a note in the chronicle) whatever the run does.
@@ -64,10 +70,13 @@ export interface SimSettings {
   /** Definitions for the first peoples, in order. Peoples beyond this list are made up from the seed. */
   starts: PeopleDef[];
   rules: SimRules;
+  /** How many living people the simulator tracks by name. Everyone else is counted in their town. */
+  notables: NotableCaps;
   authored: Authored[];
 }
 
 export const SIM_LIMITS = { peoples: 12, authored: 2000, years: 20000, name: 80, note: 400 } as const;
+export const NOTABLES_DEFAULT: NotableCaps = { perState: 12, total: 600 };
 export const RULES_DEFAULT: SimRules = { wars: true, faiths: true, disasters: true, trade: true, drift: true, breakaways: true };
 export const PEOPLE_DEFAULT: Omit<PeopleDef, 'id'> = { name: '', lon: null, lat: null, growth: 1, climate: 0.55, seafaring: 0.4 };
 
@@ -80,6 +89,7 @@ export function defaultSim(bodySeed = 1): SimSettings {
     peoples: 3,
     starts: [],
     rules: { ...RULES_DEFAULT },
+    notables: { ...NOTABLES_DEFAULT },
     authored: [],
   };
 }
@@ -166,6 +176,7 @@ export function cleanSim(raw: unknown, bodySeed = 1): SimSettings {
     if (item) authored.push(item);
   }
   const startYear = int(r.startYear, d.startYear, -Y, Y);
+  const caps = (r.notables && typeof r.notables === 'object' ? r.notables : {}) as Record<string, unknown>;
   return {
     seed: int(r.seed, d.seed, 0, 99999),
     startYear,
@@ -180,6 +191,7 @@ export function cleanSim(raw: unknown, bodySeed = 1): SimSettings {
       drift: rules.drift !== false,
       breakaways: rules.breakaways !== false,
     },
+    notables: { perState: int(caps.perState, NOTABLES_DEFAULT.perState, 4, 60), total: int(caps.total, NOTABLES_DEFAULT.total, 40, 5000) },
     authored,
   };
 }

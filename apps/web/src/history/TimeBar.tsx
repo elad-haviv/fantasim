@@ -101,7 +101,7 @@ function GoToYear({ from, to, year, onGo, onClose }: { from: number; to: number;
  * The time bar: one for the whole app, along the bottom in every workspace. A scrubber over the years run so far
  * with ticks for the big events, play and step controls, the year readout, and the buttons that run the history.
  */
-export function TimeBar() {
+export function TimeBar({ onRecord, recordOpen = false, locked = false }: { onRecord?: () => void; recordOpen?: boolean; locked?: boolean } = {}) {
   const H = useHistory();
   const { span, history, year, status, running, progress } = H;
   const track = useRef<HTMLDivElement>(null);
@@ -110,10 +110,16 @@ export function TimeBar() {
   const [tip, setTip] = useState<{ x: number; year: number; text: string | null } | null>(null);
   const ticks = useMemo(() => (history ? ticksOf(history) : []), [history]);
   const yearButton = useRef<HTMLButtonElement>(null);
+  const recordButton = onRecord && (
+    <button type="button" className={'tb-record' + (recordOpen ? ' on' : '')} onClick={onRecord} aria-pressed={recordOpen} title="Record an animation of the years as a video or a GIF (Shift R)">
+      <i aria-hidden="true" />
+      Record
+    </button>
+  );
 
   if (!span) {
     return (
-      <div className="timebar idle" role="region" aria-label="Time bar">
+      <div className="timebar idle" role="region" aria-label="Time bar" inert={locked}>
         {status === 'stale' ? (
           <span className="timebar-note stale">The land has changed since the history was run, so it is out of date.</span>
         ) : (
@@ -122,6 +128,7 @@ export function TimeBar() {
         <button type="button" className="primary" disabled={!H.canRun} onClick={H.run} title={H.canRun ? 'Work out the history of this planet' : 'The planet’s cells are still being built'}>
           {status === 'stale' ? 'Run again' : 'Run history'}
         </button>
+        {recordButton}
       </div>
     );
   }
@@ -142,7 +149,7 @@ export function TimeBar() {
   const disabled = done <= from;
 
   return (
-    <div className="timebar" role="region" aria-label="Time bar">
+    <div className="timebar" role="region" aria-label="Time bar" inert={locked}>
       {status === 'stale' && (
         <div className="timebar-stale" role="status">
           <span>The history settings have changed since this history was run, so it is out of date.</span>
@@ -285,6 +292,7 @@ export function TimeBar() {
             </select>
           </span>
         ) : null}
+        {recordButton}
       </div>
     </div>
   );
