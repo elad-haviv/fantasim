@@ -1,12 +1,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APP_VERSION, GENERATOR_VERSION, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
+  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
   packStack, parseWorld, rerollSeed, selectBody, skyFacts, withBody, type Body,
 } from '@fantasim/core';
 import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
 import { PROJECTIONS, nextProjection, zoomView } from '@fantasim/render';
 import { BIOMES, type Terrain } from '@fantasim/terrain';
 import { MapView, type HoverInfo } from './MapView';
+import { MarkCard } from './marks/MarkCard';
+import { MarksPanel } from './marks/MarksPanel';
+import { ToolHint, ToolStrip } from './marks/ToolStrip';
+import { MARK_KEYS, useMarks } from './marks/useMarks';
 import { PlanetPanel } from './panels/PlanetPanel';
 import { Crumbs, PLANES_NODE, UniverseBrowser, WORLD_NODE } from './panels/Universe';
 import { Segmented } from './panels/controls';
@@ -27,6 +31,8 @@ interface Prefs {
   mesh: boolean;
   advanced: boolean;
   panel: boolean;
+  /** Which tab of the left panel is open: the body's settings or the map layers. */
+  side: 'body' | 'marks';
   welcomed: boolean;
 }
 
@@ -42,6 +48,7 @@ const DEFAULT_PREFS: Prefs = {
   mesh: false,
   advanced: false,
   panel: true,
+  side: 'body',
   welcomed: false,
 };
 
@@ -56,6 +63,7 @@ const KEYS: [string, string][] = [
   ['Drag', 'Move the map'],
   ['Scroll', 'Zoom in and out'],
   ['Double-click', 'Centre and zoom in'],
+  ...MARK_KEYS,
   ['Arrows', 'Move the map'],
   ['+  −', 'Zoom'],
   ['G', 'Next map shape'],
@@ -211,7 +219,9 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terrainKey, loaded]);
 
-  const changeBody = useCallback((b: Body, tag?: string) => setWorld(withBody(world, b), tag), [world, setWorld]);
+  const changeBody = useCallback((b: Body, tag?: string, held?: boolean) => setWorld(withBody(world, b), tag, held), [world, setWorld]);
+  const view = prefs.view;
+  const marks = useMarks({ body, changeBody, view, setView: (v) => setPrefs({ view: v }), say });
   const reroll = useCallback(() => {
     changeBody({ ...body, seed: rerollSeed(body.seed, Date.now()) });
   }, [body, changeBody]);
@@ -232,12 +242,13 @@ export function App() {
     [openText, say],
   );
 
-  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id });
-  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id };
+  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks });
+  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && (el as HTMLInputElement).type !== 'range';
+      // Sliders, tick boxes and the colour picker take no text, so the map keys still work from them.
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && !['range', 'checkbox', 'color'].includes((el as HTMLInputElement).type);
       const { prefs: p, keysOpen: ko, universe: uo, at } = stateRef.current;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
@@ -254,10 +265,12 @@ export function App() {
       if (e.key === 'Escape') {
         if (ko) setKeysOpen(false);
         else if (typing) el!.blur();
+        else if (stateRef.current.marks.escape()) return;
         else if (uo !== null) setUniverse(null);
         return;
       }
       if (typing) return;
+      if (!ko && stateRef.current.marks.key(e)) return e.preventDefault();
       const step = 0.35 / p.view.zoom;
       if (k === 'g') setPrefs({ view: { ...p.view, proj: nextProjection(p.view.proj) } });
       else if (k === 's') setPrefs({ mapStyle: p.mapStyle === 'satellite' ? 'atlas' : 'satellite' });
@@ -279,7 +292,14 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo, save, reroll, setPrefs]);
 
-  const onView = useCallback((view: View) => setPrefs({ view }), [setPrefs]);
+  const stopFly = marks.stopFly;
+  const onView = useCallback(
+    (view: View) => {
+      stopFly(); // the hand on the map wins over a flight to a mark
+      setPrefs({ view });
+    },
+    [setPrefs, stopFly],
+  );
   const onMapError = useCallback((m: string) => setFatal(m), []);
   const stats = terrain?.stats;
 
@@ -360,17 +380,42 @@ export function App() {
             say={say}
           />
         ) : prefs.panel && (
-          <PlanetPanel
-            body={body}
-            parentName={here.parent?.name ?? ''}
-            facts={facts}
-            onUniverse={() => setUniverse(body.id)}
-            thumbs={thumbs}
-            advanced={prefs.advanced}
-            onAdvanced={(advanced) => setPrefs({ advanced })}
-            onChange={changeBody}
-            onReroll={reroll}
-          />
+          <div className="side">
+            <div className="side-tabs">
+              <Segmented
+                label="What the panel shows"
+                value={prefs.side}
+                options={[
+                  { value: 'body', label: KIND_LABELS[body.kind], title: `The settings and noise layers of ${body.name}` },
+                  { value: 'marks', label: 'Map layers', title: 'Your own markers, paths, zones and labels, in groups you can hide' },
+                ]}
+                onChange={(side) => setPrefs({ side })}
+              />
+            </div>
+            {prefs.side === 'marks' ? (
+              <MarksPanel
+                bodyName={body.name}
+                marks={marks.data}
+                selected={marks.selected?.id ?? null}
+                active={marks.group}
+                onActive={marks.setGroup}
+                onChange={marks.change}
+                onOpen={marks.open}
+              />
+            ) : (
+              <PlanetPanel
+                body={body}
+                parentName={here.parent?.name ?? ''}
+                facts={facts}
+                onUniverse={() => setUniverse(body.id)}
+                thumbs={thumbs}
+                advanced={prefs.advanced}
+                onAdvanced={(advanced) => setPrefs({ advanced })}
+                onChange={changeBody}
+                onReroll={reroll}
+              />
+            )}
+          </div>
         )}
         <div className="stage">
           {fatal ? (
@@ -380,6 +425,7 @@ export function App() {
             </div>
           ) : (
             <MapView
+              marks={marks.map}
               packed={packed}
               layerCount={body.stack.length}
               terrain={terrain}
@@ -475,6 +521,20 @@ export function App() {
           </div>
 
           <Legend overlay={prefs.overlay} terrain={terrain} />
+
+          {!fatal && <ToolStrip tool={marks.tool} onTool={marks.setTool} />}
+          {!fatal && <ToolHint tool={marks.tool} draft={marks.draft} onFinish={marks.finish} onCancel={marks.cancel} />}
+          {marks.selected && (
+            <MarkCard
+              item={marks.selected}
+              vertex={marks.vertex}
+              marks={marks.data}
+              onChange={marks.change}
+              onVertex={marks.setVertex}
+              onDelete={marks.remove}
+              onClose={marks.deselect}
+            />
+          )}
 
           {!prefs.welcomed && (
             <div className="coach" role="note">

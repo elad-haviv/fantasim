@@ -1,9 +1,13 @@
 import { useEffect, useRef } from 'react';
-import type { PackedStack } from '@fantasim/core';
+import {
+  insertPoint, lonLatToXYZ, moveAnnotation, movePoint, visibleAnnotations, xyzToLonLat,
+  type Annotations, type LonLat, type PackedStack,
+} from '@fantasim/core';
 import {
   MapRenderer, makeFrame, panView, projectXYZ, unprojectXYZ, zoomView, type Frame, type MapStyle, type Overlay, type View,
 } from '@fantasim/render';
 import { BIOMES, nearestCell, type Terrain } from '@fantasim/terrain';
+import { EMPTY_SCENE, drawMarks, findAt, type Draft, type Scene, type Tool } from './marks/draw';
 
 export interface HoverInfo {
   lon: number;
@@ -12,7 +16,26 @@ export interface HoverInfo {
   cell: { biome: string; elev: number; temp: number; moist: number; river: boolean } | null;
 }
 
+/** Your marks on the map and what the map may do with them. Positions are in degrees. */
+export interface MapMarks {
+  data: Annotations;
+  tool: Tool;
+  selected: string | null;
+  /** The chosen corner of the selected path or zone. */
+  vertex: number | null;
+  /** The path or zone being drawn. */
+  draft: Draft | null;
+  /** A mark was moved or reshaped. Changes with the same tag belong to one drag. */
+  onChange: (a: Annotations, tag: string) => void;
+  onSelect: (id: string | null, vertex?: number | null) => void;
+  /** A click on the planet with a placing tool: a new marker or label, or the next corner of the shape being drawn. */
+  onPlace: (lon: number, lat: number) => void;
+  /** The shape being drawn is done. */
+  onFinish: () => void;
+}
+
 export interface MapProps {
+  marks: MapMarks;
   packed: PackedStack;
   layerCount: number;
   terrain: Terrain | null;
@@ -108,7 +131,13 @@ function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: stri
   ctx.stroke();
 }
 
-/** The map: a WebGL canvas for the terrain and a 2D canvas over it for rivers and the cell mesh. */
+type Press =
+  | { mode: 'pan'; x: number; y: number; sx: number; sy: number; moved: boolean; onMark: boolean }
+  | { mode: 'item'; id: string; dx: number; dy: number; sx: number; sy: number; moved: boolean; tag: string }
+  | { mode: 'corner'; id: string; index: number; sx: number; sy: number; moved: boolean; tag: string };
+let dragCount = 0;
+
+/** The map: a WebGL canvas for the terrain and a 2D canvas over it for rivers, the cell mesh and your marks. */
 export function MapView(props: MapProps) {
   const wrap = useRef<HTMLDivElement>(null);
   const glCanvas = useRef<HTMLCanvasElement>(null);
@@ -120,6 +149,9 @@ export function MapView(props: MapProps) {
   const renderer = useRef<MapRenderer | null>(null);
   const frame = useRef<Frame | null>(null);
   const lastTouch = useRef(0);
+  const scene = useRef<Scene>(EMPTY_SCENE);
+  /** Where the cursor is on the planet, in degrees. */
+  const cursor = useRef<LonLat | null>(null);
 
   useEffect(() => {
     const el = wrap.current!, glc = glCanvas.current!, ink = inkCanvas.current!;
@@ -185,6 +217,16 @@ export function MapView(props: MapProps) {
         if (p.rivers) drawRivers(ctx, F, p.terrain, p.view.zoom, INKS[p.style].river);
         if (p.mesh && !moving) drawMesh(ctx, F, p.terrain, INKS[p.style].mesh);
       }
+      const m = p.marks;
+      scene.current = drawMarks(ctx, F, {
+        items: visibleAnnotations(m.data),
+        selected: m.selected,
+        vertex: m.vertex,
+        draft: m.draft,
+        cursor: m.draft ? cursor.current : null,
+        zoom: p.view.zoom,
+        style: p.style,
+      });
     };
     raf = requestAnimationFrame(loop);
     const ro = new ResizeObserver(() => (dirty.current = true));
@@ -211,13 +253,22 @@ export function MapView(props: MapProps) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [props.packed, props.layerCount]);
 
-  const drag = useRef<{ x: number; y: number } | null>(null);
-  // Several wheel or pointer events can arrive before React re-renders, so the newest view is kept here too.
+  const press = useRef<Press | null>(null);
+  const placedAt = useRef(0);
+  // Several wheel or pointer events can arrive before React re-renders, so the newest view and marks are kept here too.
   const viewNow = useRef(props.view);
   viewNow.current = props.view;
   const setView = (v: View) => {
     viewNow.current = v;
     props.onView(v);
+  };
+  const marksNow = useRef(props.marks.data);
+  marksNow.current = props.marks.data;
+  const setMarks = (a: Annotations, tag: string) => {
+    if (a === marksNow.current) return;
+    marksNow.current = a;
+    dirty.current = true;
+    props.marks.onChange(a, tag);
   };
   const hoverCell = useRef(0);
 
@@ -229,28 +280,92 @@ export function MapView(props: MapProps) {
     const r = wrap.current!.getBoundingClientRect();
     return [e.clientX - r.left, e.clientY - r.top] as const;
   };
+  /** The place under a point of the map, in degrees, or null off the planet. */
+  const placeAt = (F: Frame, x: number, y: number): LonLat | null => {
+    const p = unprojectXYZ(F, x, y);
+    return p ? xyzToLonLat(p) : null;
+  };
+  const screenOf = (F: Frame, p: LonLat) => {
+    const v = lonLatToXYZ(p[0], p[1]);
+    return projectXYZ(F, v[0], v[1], v[2]);
+  };
+  /** The mark, or the corner of the selected shape, under a point of the map. Only the Select tool picks things up. */
+  const markAt = (x: number, y: number) => {
+    const ctx = inkCanvas.current?.getContext('2d');
+    return ctx && props.marks.tool === 'select' ? findAt(ctx, scene.current, x, y) : null;
+  };
+  const setCursor = (c: string) => {
+    if (wrap.current && wrap.current.style.cursor !== c) wrap.current.style.cursor = c;
+  };
 
   return (
     <div
       ref={wrap}
-      className={'map' + (props.style === 'satellite' ? ' sat' : '') + (drag.current ? ' dragging' : '')}
+      className={'map' + (props.style === 'satellite' ? ' sat' : '')}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
-        drag.current = { x: e.clientX, y: e.clientY };
+        const [x, y] = local(e);
+        const F = frame.current;
+        const m = props.marks;
+        const pan: Press = { mode: 'pan', x: e.clientX, y: e.clientY, sx: x, sy: y, moved: false, onMark: false };
+        press.current = pan;
+        const found = F ? markAt(x, y) : null;
+        if (!F || !found) return;
+        const tag = `mark-drag-${++dragCount}`;
+        if (found.what === 'corner' && m.selected) {
+          m.onSelect(m.selected, found.index);
+          press.current = { mode: 'corner', id: m.selected, index: found.index, sx: x, sy: y, moved: false, tag };
+        } else if (found.what === 'between' && m.selected) {
+          // Pulling the spot between two corners makes a new corner there.
+          const at = placeAt(F, x, y);
+          if (!at) return;
+          setMarks(insertPoint(marksNow.current, m.selected, found.index, at[0], at[1]), tag);
+          m.onSelect(m.selected, found.index);
+          press.current = { mode: 'corner', id: m.selected, index: found.index, sx: x, sy: y, moved: true, tag };
+        } else if (found.what === 'item') {
+          m.onSelect(found.id, null);
+          pan.onMark = true;
+          const item = marksNow.current.items.find((it) => it.id === found.id);
+          if (item && (item.kind === 'marker' || item.kind === 'label')) {
+            const s = screenOf(F, [item.lon, item.lat]);
+            if (s) press.current = { mode: 'item', id: item.id, dx: s[0] - x, dy: s[1] - y, sx: x, sy: y, moved: false, tag };
+          }
+        }
       }}
       onPointerMove={(e) => {
         const F = frame.current;
         if (!F) return;
-        if (drag.current) {
-          const dx = e.clientX - drag.current.x, dy = e.clientY - drag.current.y;
-          drag.current = { x: e.clientX, y: e.clientY };
-          touch();
-          setView(panView(viewNow.current, F, dx, dy));
+        const [x, y] = local(e);
+        const pr = press.current;
+        if (pr) {
+          if (!pr.moved && Math.hypot(x - pr.sx, y - pr.sy) > 3) pr.moved = true;
+          if (pr.mode === 'pan') {
+            const dx = e.clientX - pr.x, dy = e.clientY - pr.y;
+            pr.x = e.clientX;
+            pr.y = e.clientY;
+            touch();
+            setView(panView(viewNow.current, F, dx, dy));
+          } else if (pr.moved) {
+            // A marker keeps the spot it was picked up by under the cursor; a corner goes to the cursor.
+            const at = pr.mode === 'item' ? placeAt(F, x + pr.dx, y + pr.dy) : placeAt(F, x, y);
+            if (!at) return;
+            setCursor('grabbing');
+            if (pr.mode === 'item') setMarks(moveAnnotation(marksNow.current, pr.id, at[0], at[1]), pr.tag);
+            else setMarks(movePoint(marksNow.current, pr.id, pr.index, at[0], at[1]), pr.tag);
+          }
           return;
         }
-        const [x, y] = local(e);
         const p = unprojectXYZ(F, x, y);
+        const tool = props.marks.tool;
+        const before = cursor.current;
+        cursor.current = p ? xyzToLonLat(p) : null;
+        if (props.marks.draft && (before || cursor.current)) dirty.current = true;
+        if (tool !== 'select') setCursor(p ? 'crosshair' : '');
+        else {
+          const found = p ? markAt(x, y) : null;
+          setCursor(!found ? '' : found.what === 'item' ? 'pointer' : 'move');
+        }
         if (!p) return props.onHover(null);
         const T = props.terrain;
         let cell: HoverInfo['cell'] = null;
@@ -267,9 +382,36 @@ export function MapView(props: MapProps) {
         }
         props.onHover({ lon: Math.atan2(p[1], p[0]), lat: Math.asin(Math.max(-1, Math.min(1, p[2]))), cell });
       }}
-      onPointerUp={() => (drag.current = null)}
-      onPointerCancel={() => (drag.current = null)}
-      onPointerLeave={() => props.onHover(null)}
+      onPointerUp={(e) => {
+        const pr = press.current;
+        press.current = null;
+        const F = frame.current;
+        if (!pr || !F || pr.mode !== 'pan' || pr.moved) return;
+        // A click, not a drag.
+        const m = props.marks;
+        const [x, y] = local(e);
+        if (m.tool === 'select') {
+          if (!pr.onMark && m.selected) m.onSelect(null);
+          return;
+        }
+        const at = placeAt(F, x, y);
+        if (!at) return;
+        if (m.draft && m.draft.points.length) {
+          const first = scene.current.draftStart;
+          if (m.draft.kind === 'zone' && m.draft.points.length >= 3 && first && Math.hypot(first[0] - x, first[1] - y) <= 10) return m.onFinish();
+          // The second click of a double-click lands on the corner just made: it is not another corner.
+          const last = screenOf(F, m.draft.points[m.draft.points.length - 1]);
+          if (last && Math.hypot(last[0] - x, last[1] - y) <= 4) return;
+        }
+        placedAt.current = performance.now();
+        m.onPlace(at[0], at[1]);
+      }}
+      onPointerCancel={() => (press.current = null)}
+      onPointerLeave={() => {
+        cursor.current = null;
+        if (props.marks.draft) dirty.current = true;
+        props.onHover(null);
+      }}
       onWheel={(e) => {
         const F = frame.current;
         if (!F) return;
@@ -292,7 +434,11 @@ export function MapView(props: MapProps) {
       onDoubleClick={(e) => {
         const F = frame.current;
         if (!F) return;
+        const tool = props.marks.tool;
+        if (tool === 'path' || tool === 'zone') return props.marks.onFinish();
         const [x, y] = local(e);
+        // Not on a mark, and not as the tail of the click that has just placed one.
+        if (tool !== 'select' || performance.now() - placedAt.current < 500 || markAt(x, y)) return;
         const p = unprojectXYZ(F, x, y);
         if (!p) return;
         touch();

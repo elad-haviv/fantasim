@@ -1,4 +1,5 @@
 import { keyed, keyedInt } from './rng';
+import { emptyAnnotations } from './annotations';
 import {
   APP_VERSION,
   FORMAT_VERSION,
@@ -139,6 +140,7 @@ export function newBody(presetName: string, seed: number, id = 'body-1', kind: B
     orbitDays: 28,
     note: '',
     moons: [],
+    annotations: emptyAnnotations(),
   };
   return applyPreset(base, presetName);
 }

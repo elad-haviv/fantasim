@@ -4,6 +4,8 @@
  * the same world every time.
  */
 
+import { cleanAnnotations, type Annotations } from './annotations';
+
 export const APP_VERSION = '0.1.0';
 /** Bump when the same inputs would give a different planet. */
 export const GENERATOR_VERSION = 'terrain-1';
@@ -149,6 +151,8 @@ export interface Body {
   note: string;
   /** A planet's moons, in order; the first is the main moon the months follow. Empty for moons and planes. */
   moons: Body[];
+  /** Your own markers, zones, paths and labels on this body's map. Left out means none; read it with `annotationsOf`. */
+  annotations?: Annotations;
 }
 
 export const STAR_KINDS = ['yellow', 'orange', 'red', 'white', 'blue'] as const;
@@ -308,6 +312,7 @@ function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, parent?: B
     orbitDays: num(r.orbitDays, 28, SKY_LIMITS.orbitDays[0], SKY_LIMITS.orbitDays[1]),
     note: typeof r.note === 'string' ? r.note.slice(0, 2000) : '',
     moons: [],
+    annotations: cleanAnnotations(r.annotations),
   };
   if (kind === 'planet' && Array.isArray(r.moons)) {
     body.moons = r.moons.slice(0, LIMITS.moons).map((m, k) => cleanBody(m, k, 'moon', ids, body));
