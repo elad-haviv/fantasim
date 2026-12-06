@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   insertPoint, lonLatToXYZ, moveAnnotation, movePoint, visibleAnnotations, xyzToLonLat,
   type Annotations, type LonLat, type PackedStack, type Vec3,
@@ -153,6 +153,7 @@ export function MapView(props: MapProps) {
   const dirty = useRef(true);
   dirty.current = true; // any new prop means a new frame
   const renderer = useRef<MapRenderer | null>(null);
+  const [preparing, setPreparing] = useState(true);
   const frame = useRef<Frame | null>(null);
   const lastTouch = useRef(0);
   const scene = useRef<Scene>(EMPTY_SCENE);
@@ -168,7 +169,6 @@ export function MapView(props: MapProps) {
       live.current.onError(err instanceof Error ? err.message : String(err));
       return;
     }
-    renderer.current = R;
     R.setPalette(BIOMES.map((b) => b.color));
     // A layer's colour picture loads a moment after it is set: draw again, and redo the thumbnails, when it arrives.
     R.onLoad = () => {
@@ -177,8 +177,17 @@ export function MapView(props: MapProps) {
       R.setStack(p.packed);
       p.onThumbs(Array.from({ length: p.layerCount }, (_, i) => R.thumbnail(i)));
     };
+    // The driver can drop the map's drawing context, most often while it builds the shader.
+    const lost = (e: Event) => {
+      e.preventDefault();
+      cancelAnimationFrame(raf);
+      renderer.current = null;
+      live.current.onError('The graphics driver stopped drawing the map. Reloading the page usually brings it back.');
+    };
+    glc.addEventListener('webglcontextlost', lost);
     const ctx = ink.getContext('2d')!;
     let raf = 0;
+    let built = false;
     let quality = 1;
     let wasMoving = false;
     let prev = 0;
@@ -187,6 +196,20 @@ export function MapView(props: MapProps) {
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
+      if (!built) {
+        // The shader is still being built. The page stays live meanwhile; the first picture follows when it is done.
+        try {
+          if (!R.ready()) return;
+        } catch (err) {
+          cancelAnimationFrame(raf);
+          live.current.onError(err instanceof Error ? err.message : String(err));
+          return;
+        }
+        built = true;
+        renderer.current = R;
+        setPreparing(false);
+        R.onLoad();
+      }
       const moving = now - lastTouch.current < 180;
       if (wasMoving && !moving) dirty.current = true; // settle: one sharp frame
       if (moving && wasMoving && prev) {
@@ -247,6 +270,7 @@ export function MapView(props: MapProps) {
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      glc.removeEventListener('webglcontextlost', lost);
       renderer.current = null;
     };
   }, []);
@@ -471,6 +495,7 @@ export function MapView(props: MapProps) {
     >
       <canvas ref={glCanvas} className="map-gl" />
       <canvas ref={inkCanvas} className="map-ink" />
+      {preparing && <div className="map-wait" role="status">Preparing the map…</div>}
     </div>
   );
 }

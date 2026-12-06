@@ -16,7 +16,7 @@ export const FRAGMENT = `#version 300 es
 precision highp float;precision highp int;
 #define PI 3.14159265
 const int ML=${MAX_LAYERS};const float BEND=${DISTORT_REACH.toFixed(4)};
-uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ,uStyle,uCloud;uniform mat3 uRot;
+uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ,uStyle,uCloud,uOne;uniform mat3 uRot;
 uniform vec4 uA[ML],uB[ML],uC[ML],uD[ML],uE[ML],uK1[ML],uK2[ML],uK3[ML];uniform int uNC;uniform sampler2D uImg0,uImg1,uImg2,uImg3;uniform float uSeed,uSea,uCurve,uTemp,uWet,uTilt,uOvA;uniform vec2 uRB;
 uniform sampler2D uCell;uniform vec3 uPal[16];
 out vec4 o;
@@ -26,10 +26,10 @@ float gd(ivec3 i,vec3 f,uint s){return dot(hv(h3(i,s))*2.-1.,f);}
 float gn(vec3 p,uint s){ivec3 i=ivec3(floor(p));vec3 f=fract(p);vec3 u=f*f*f*(f*(f*6.-15.)+10.);
  return 1.25*mix(mix(mix(gd(i,f,s),gd(i+ivec3(1,0,0),f-vec3(1,0,0),s),u.x),mix(gd(i+ivec3(0,1,0),f-vec3(0,1,0),s),gd(i+ivec3(1,1,0),f-vec3(1,1,0),s),u.x),u.y),
   mix(mix(gd(i+ivec3(0,0,1),f-vec3(0,0,1),s),gd(i+ivec3(1,0,1),f-vec3(1,0,1),s),u.x),mix(gd(i+ivec3(0,1,1),f-vec3(0,1,1),s),gd(i+ivec3(1,1,1),f-vec3(1),s),u.x),u.y),u.z);}
-float cell(vec3 p,uint s){ivec3 i=ivec3(floor(p));vec3 f=fract(p);float d=9.;for(int x=-1;x<=1;x++)for(int y=-1;y<=1;y++)for(int z=-1;z<=1;z++){ivec3 c=ivec3(x,y,z);vec3 r=vec3(c)+hv(h3(i+c,s))-f;d=min(d,dot(r,r));}return sqrt(d);}
+float cell(vec3 p,uint s){ivec3 i=ivec3(floor(p));vec3 f=fract(p);float d=9.;for(int x=-uOne;x<=uOne;x++)for(int y=-uOne;y<=uOne;y++)for(int z=-uOne;z<=uOne;z++){ivec3 c=ivec3(x,y,z);vec3 r=vec3(c)+hv(h3(i+c,s))-f;d=min(d,dot(r,r));}return sqrt(d);}
 // Fractal sum. fpx is the size of a pixel in noise units: octaves finer than a pixel fade out.
 float fb(vec3 q,int oct,float gain,float lac,uint s,float fpx,int kind){float a=1.,f=1.,sum=0.,nrm=0.;
- for(int k=0;k<10;k++){if(k>=oct)break;float w=a*(1.-smoothstep(.22,.5,f*fpx));if(w>.0005){float n=gn(q*f+float(k)*3.7,s+uint(k));
+ int n10=min(oct,10);for(int k=0;k<n10;k++){float w=a*(1.-smoothstep(.22,.5,f*fpx));if(w>.0005){float n=gn(q*f+float(k)*3.7,s+uint(k));
   if(kind==2){n=1.-sqrt(n*n+.0009)*1.6;n=n*n*2.-1.;}else if(kind==3){n=sqrt(n*n+.01)*2.2-1.;}else if(kind==4){n=sqrt(abs(n))*2.-1.1;}
   sum+=n*w;}nrm+=a;a*=gain;f*=lac;}
  return sum/max(nrm,.001);}
@@ -50,40 +50,45 @@ float layerV(int i,vec3 p,float px){int t=int(uA[i].x);float v=0.;
  else if(t==9)v=dot(p,uE[i].xyz);
  else v=img(int(uD[i].w),p).r*2.-1.;
  return clamp((v+uC[i].w)*uC[i].z,-1.,1.);}
-float maskV(int i,vec3 p,float h,float px){int m=int(uC[i].y);if(m==0)return 1.;float k;
- if(m==1)k=1.-abs(p.z);else if(m==2)k=smoothstep(.3,.8,abs(p.z));else if(m==3)k=smoothstep(uSea-.01,uSea+.12,h);else if(m==4)k=smoothstep(-.15,.15,p.z);else if(m==5)k=1.-smoothstep(-.15,.15,p.z);
- else k=layerV(int(uD[i].y),p,px)*.5+.5;
- return (int(uD[i].z)&1)==1?1.-k:k;}
+// Every reading of a layer's pattern that one step of the stack needs, taken in one loop so the shader holds the
+// pattern code once: Direct3D compiles each use of a function as a fresh copy, and many copies took minutes to build.
+// x is the layer's mask (1 when it has none), yzw its pattern: read once (in w), or three times with the axes
+// swapped round for a distorter's push. want is false when the caller needs the mask alone.
+vec4 probe(int i,vec3 r,float h,float px,bool tri,bool want){int m=int(uC[i].y);float k=1.;bool byLayer=m>=6;
+ if(m==1)k=1.-abs(r.z);else if(m==2)k=smoothstep(.3,.8,abs(r.z));else if(m==3)k=smoothstep(uSea-.01,uSea+.12,h);else if(m==4)k=smoothstep(-.15,.15,r.z);else if(m==5)k=1.-smoothstep(-.15,.15,r.z);
+ vec3 v=vec3(0.),rr=r;int n=(byLayer?1:0)+(want?(tri?3:1):0);
+ for(int s=0;s<n;s++){bool mk=byLayer&&s==0;float x=layerV(mk?int(uD[i].y):i,rr,px);if(mk)k=x*.5+.5;else{v=vec3(v.yz,x);rr=rr.yzx;}}
+ if(m!=0&&(int(uD[i].z)&1)==1)k=1.-k;
+ return vec4(k,v);}
 float blendH(int b,float h,float v,float op){float u=v*.5+.5;
  if(b==0)return h+v*.5*op;if(b==1)return h-u*.5*op;if(b==2)return mix(h,h*u,op);if(b==3)return mix(h,max(h,u),op);if(b==4)return mix(h,min(h,u),op);
  if(b==5)return mix(h,1.-(1.-h)*(1.-u),op);if(b==6)return mix(h,h<.5?2.*h*u:1.-2.*(1.-h)*(1.-u),op);
  if(b==7)return mix(h,u,op);if(b==8)return mix(h,abs(h-u),op);if(b==9)return mix(h,h+u-2.*h*u,op);
  if(b==10)return mix(h,u<.5?2.*h*u:1.-2.*(1.-h)*(1.-u),op);if(b==11)return mix(h,(1.-2.*u)*h*h+2.*u*h,op);
  return mix(h,clamp(h/max(u,.05),0.,1.),op);}
-// A distorter's push: three readings of its pattern with the axes swapped round.
-vec3 bend(int i,vec3 r,float px){return vec3(layerV(i,r,px),layerV(i,r.yzx,px),layerV(i,r.zxy,px));}
 // q is where the layers from here on are read; o is one more push that only the very next layer gets.
 float height(vec3 p,float px){float h=.5;vec3 q=p,o=vec3(0.);bool once=false;
- for(int i=0;i<ML;i++){if(i>=uN)break;vec3 r=q;if(once){r=normalize(q+o);once=false;}
-  int role=int(uD[i].x);if(role==2)continue;float op=uA[i].z;if(op<=0.)continue;op*=maskV(i,r,h,px);
-  if(role==1){vec3 d=op*BEND*bend(i,r,px);if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
-  h=blendH(int(uA[i].y),h,layerV(i,r,px),op);}
+ for(int i=0;i<uN;i++){vec3 r=q;if(once){r=normalize(q+o);once=false;}
+  int role=int(uD[i].x);if(role==2)continue;float op=uA[i].z;if(op<=0.)continue;vec4 pr=probe(i,r,h,px,role==1,true);op*=pr.x;
+  if(role==1){vec3 d=op*BEND*pr.yzw;if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
+  h=blendH(int(uA[i].y),h,pr.w,op);}
  h+=.022*fb(p*40.+3.,9,.55,2.,uint(uSeed)+501u,40.*px,1);
  return h;}
 // A colour layer's colour at a point; alpha is how much of the point it covers before its opacity.
-vec4 layerC(int i,vec3 r,float px,float e,float t,float m){int by=int(uK1[i].w);
+vec4 layerC(int i,vec3 r,float pat,float e,float t,float m){int by=int(uK1[i].w);
  if(by==6)return img(int(uD[i].w),r);
  if(by==0)return vec4(uK1[i].rgb,1.);
- float g;if(by==1)g=layerV(i,r,px)*.5+.5;else if(by==2)g=e*.5+.5;else if(by==3)g=abs(asin(clamp(r.z,-1.,1.)))/(PI/2.);else if(by==4)g=t;else g=m;
+ float g;if(by==1)g=pat*.5+.5;else if(by==2)g=e*.5+.5;else if(by==3)g=abs(asin(clamp(r.z,-1.,1.)))/(PI/2.);else if(by==4)g=t;else g=m;
  g=clamp(g,0.,1.);
  return vec4(uK3[i].w>.5?(g<.5?mix(uK1[i].rgb,uK2[i].rgb,g*2.):mix(uK2[i].rgb,uK3[i].rgb,g*2.-1.)):mix(uK1[i].rgb,uK3[i].rgb,g),1.);}
 // The colour layers laid over the map's own colours, in stack order. Distorters bend them as they bend the height.
 // Masks that read the height use the finished height here.
 vec3 paint(vec3 col,vec3 p,float px,float h,float e,float t,float m,float shd){vec3 q=p,o=vec3(0.);bool once=false;
- for(int i=0;i<ML;i++){if(i>=uN)break;vec3 r=q;if(once){r=normalize(q+o);once=false;}
-  int role=int(uD[i].x);if(role==0)continue;float op=uA[i].z;if(op<=0.)continue;op*=maskV(i,r,h,px);
-  if(role==1){vec3 d=op*BEND*bend(i,r,px);if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
-  vec4 c=layerC(i,r,px,e,t,m);vec3 k=c.rgb;int bm=int(uK2[i].w);
+ for(int i=0;i<uN;i++){vec3 r=q;if(once){r=normalize(q+o);once=false;}
+  int role=int(uD[i].x);if(role==0)continue;float op=uA[i].z;if(op<=0.)continue;
+  vec4 pr=probe(i,r,h,px,role==1,role==1||int(uK1[i].w)==1);op*=pr.x;
+  if(role==1){vec3 d=op*BEND*pr.yzw;if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
+  vec4 c=layerC(i,r,pr.w,e,t,m);vec3 k=c.rgb;int bm=int(uK2[i].w);
   if(bm==0){if((int(uD[i].z)&4)==4)k*=shd;}
   else if(bm==1)k=col*k;else if(bm==2)k=1.-(1.-col)*(1.-k);else k=mix(2.*col*k,1.-2.*(1.-col)*(1.-k),step(.5,col));
   col=mix(col,k,op*c.a);}
@@ -109,7 +114,7 @@ void main(){
  // Mode 2: one layer on its own as a small equirectangular thumbnail. A layer that shapes or bends is drawn here;
  // a colour layer may need the height and the climate, so it is drawn further down.
  if(uMode==2){float lon=gl_FragCoord.x/uRB.x*2.*PI-PI,lat=gl_FragCoord.y/uRB.y*PI-PI/2.;p=vec3(cos(lat)*cos(lon),cos(lat)*sin(lon),sin(lat));px=2.*PI/uRB.x;
-  if(int(uD[uSolo].x)!=2){o=vec4(vec3(layerV(uSolo,p,px)*.5+.5),1.);return;}}
+}
  else{
  s=(gl_FragCoord.xy-uCenter)/uK;px=1./uK;
  // Undo the projection: 0 flat (equirectangular), 1 globe, 2 Mollweide, 3 Equal Earth, 4 azimuthal equal-area.
@@ -140,14 +145,20 @@ void main(){
   lo=clamp(lo,-PI,PI);la=clamp(la,-PI/2.,PI/2.);
   q=vec3(cos(la)*sin(lo),sin(la),cos(la)*cos(lo));}
  p=uRot*q;}
- float h=height(p,px),c=h-uSea,e=elev(h);
+ // The height is read once, or three times on a resting map: at the pixel and one pixel along each screen axis, for a
+ // clean slope under the hill shading. One loop, so the shader holds the height code once (see probe).
+ vec3 ddx=dFdx(p),ddy=dFdy(p),hs=vec3(0.);bool plain=uMode==2&&int(uD[uSolo].x)!=2;
+ int nh=plain?0:(uHQ==1&&uMode!=2?3:1);
+ for(int k=0;k<nh;k++){hs[k]=height(k==0?p:k==1?p+ddx:p+ddy,px);}
+ float h=hs.x,c=h-uSea,e=elev(h);
  float t=tempF(p,e),m=moistF(p,px);
- // The thumbnail of a colour layer: its colour over a grey card.
- if(uMode==2){vec4 k=layerC(uSolo,p,px,e,t,m);o=vec4(mix(vec3(.55),k.rgb,k.a),1.);return;}
+ // The thumbnail: a layer that shapes or bends as its pattern in grey, a colour layer as its colour over a grey card.
+ if(uMode==2){float pat=layerV(uSolo,p,px);if(plain){o=vec4(vec3(pat*.5+.5),1.);return;}
+  vec4 k=layerC(uSolo,p,pat,e,t,m);o=vec4(mix(vec3(.55),k.rgb,k.a),1.);return;}
  float fw=max(fwidth(c),1e-6);
  // Slope for the hill shading. Screen derivatives are cheap but come in 2x2 pixel blocks, so a resting
- // map takes two more height samples per pixel for a clean slope.
- vec2 g;if(uHQ==1){g=vec2(elev(height(p+dFdx(p),px))-e,elev(height(p+dFdy(p),px))-e)*uK;}else{g=vec2(dFdx(e),dFdy(e))*uK;}
+ // map uses the two extra height samples taken above.
+ vec2 g;if(uHQ==1){g=vec2(elev(hs.y)-e,elev(hs.z)-e)*uK;}else{g=vec2(dFdx(e),dFdy(e))*uK;}
  if(uProj==4)g*=rim;
  float sh=dot(normalize(vec3(-g*.11,1.)),normalize(vec3(-.55,.6,.58)));
  float lat=asin(clamp(p.z,-1.,1.)),lon=atan(p.y,p.x);

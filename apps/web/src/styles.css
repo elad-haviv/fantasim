@@ -154,6 +154,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .map:active { cursor: grabbing; }
 .map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .map-ink { pointer-events: none; }
+.map-wait { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; font-size: 17px; color: #555d6a; }
 /* The satellite style sits in dark space. */
 .map.sat { background: radial-gradient(ellipse at 50% 45%, #111a2b, #04060c 85%); }
 

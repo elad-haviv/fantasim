@@ -30,9 +30,14 @@ export class MapRenderer {
   readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
+  private frag: WebGLShader;
+  /** The extension that lets the page ask whether the shader is built yet without waiting for it. */
+  private par: { COMPLETION_STATUS_KHR: number } | null;
+  private built = false;
+  private palette: Float32Array | null = null;
   private loc = new Map<string, WebGLUniformLocation | null>();
-  private thumbFbo: WebGLFramebuffer;
-  private cellTex: WebGLTexture;
+  private thumbFbo!: WebGLFramebuffer;
+  private cellTex!: WebGLTexture;
   /** The layers' pictures, one texture for each place in `PackedStack.images`, and the key of what each holds. */
   private imgTex: WebGLTexture[] = [];
   private imgKey: string[] = [];
@@ -46,20 +51,47 @@ export class MapRenderer {
     const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: true, antialias: false });
     if (!gl) throw new Error('This browser does not offer WebGL2, which Fantasim needs to draw maps.');
     this.gl = gl;
+    // Asked for before compiling, so the driver may build the shader on another thread.
+    this.par = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
+    // Nothing here asks how the build went: that question waits for the build to end, and on some drivers the
+    // build takes many seconds. ready() asks it once the driver says the build is over.
     const compile = (type: number, src: string) => {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, src);
       gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('Shader failed to compile: ' + gl.getShaderInfoLog(s));
       return s;
     };
     const prog = gl.createProgram()!;
     gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAGMENT));
+    this.frag = compile(gl.FRAGMENT_SHADER, FRAGMENT);
+    gl.attachShader(prog, this.frag);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('Shader failed to link: ' + gl.getProgramInfoLog(prog));
-    gl.useProgram(prog);
     this.prog = prog;
+  }
+
+  /**
+   * True once the shader is built and the map can be drawn. Call it each frame until it is: with the parallel
+   * compile extension it never blocks, without it the first call waits for the build. Throws if the build failed.
+   * Until it is true nothing else on the renderer may be called, except setPalette.
+   */
+  ready(): boolean {
+    if (this.built) return true;
+    const gl = this.gl, prog = this.prog;
+    if (gl.isContextLost()) throw new Error('The graphics driver gave up while preparing the map.');
+    if (this.par && !gl.getProgramParameter(prog, this.par.COMPLETION_STATUS_KHR)) return false;
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      if (gl.isContextLost()) throw new Error('The graphics driver gave up while preparing the map.');
+      throw new Error('Shader failed to build: ' + (gl.getShaderInfoLog(this.frag) || '') + ' ' + (gl.getProgramInfoLog(prog) || ''));
+    }
+    this.setup();
+    this.built = true;
+    if (this.palette) gl.uniform3fv(this.u('uPal'), this.palette);
+    return true;
+  }
+
+  private setup() {
+    const gl = this.gl, prog = this.prog;
+    gl.useProgram(prog);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -87,6 +119,8 @@ export class MapRenderer {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, thumbTex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.uniform1i(this.u('uCell'), 0);
+    // Always 1. Loop bounds read from a uniform stay loops when Direct3D compiles the shader (see probe in shader.ts).
+    gl.uniform1i(this.u('uOne'), 1);
     // Units 2 and up hold the layers' pictures. They are blended between pixels and wrap round east to west.
     for (let k = 0; k < MAX_IMAGES; k++) {
       const t = tex(2 + k);
@@ -176,7 +210,8 @@ export class MapRenderer {
   setPalette(colors: [number, number, number][]) {
     const pal = new Float32Array(16 * 3);
     colors.slice(0, 16).forEach((c, i) => pal.set([c[0] / 255, c[1] / 255, c[2] / 255], i * 3));
-    this.gl.uniform3fv(this.u('uPal'), pal);
+    this.palette = pal;
+    if (this.built) this.gl.uniform3fv(this.u('uPal'), pal);
   }
 
   /** The worker's cells painted on an equirectangular grid (RGBA, biome id in red). */
