@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import {
-  CELL_COUNTS, MAX_LAYERS, PRESET_NAMES, applyPreset, makeLayer, rerollSeed, type Body, type Layer,
+  CELL_COUNTS, KIND_LABELS, MAX_IMAGES, MAX_LAYERS, PRESET_NAMES, applyPreset, imageKindFor, insertLayer, moveLayer,
+  removeLayer, rerollSeed, type Body, type Layer, type SkyFacts,
 } from '@fantasim/core';
-import { LayerCard } from './LayerCard';
+import { SkySection } from './SkySection';
+import { LAYER_KINDS, LayerCard } from './LayerCard';
 import { Section, Segmented, Slider, pct, signed } from './controls';
 
 export function PlanetPanel(props: {
   body: Body;
+  /** The planet a moon circles, by name; empty otherwise. */
+  parentName: string;
+  facts: SkyFacts | null;
+  onUniverse: () => void;
   thumbs: ImageData[];
   advanced: boolean;
   onAdvanced: (v: boolean) => void;
@@ -15,15 +21,29 @@ export function PlanetPanel(props: {
 }) {
   const { body: b, advanced } = props;
   const [open, setOpen] = useState<number | null>(null);
+  const [adding, setAdding] = useState(false);
   const set = (patch: Partial<Body>, tag: string) => props.onChange({ ...b, ...patch }, tag);
   const setStack = (stack: Layer[], tag = '') => props.onChange({ ...b, stack, preset: 'Custom' }, tag);
   const canAdd = b.stack.length < MAX_LAYERS;
+  // Pictures share a few places on the graphics card, so a planet can use only so many different ones.
+  const pictures = new Set(b.stack.filter((l) => l.image && imageKindFor(l) === l.image.kind).map((l) => l.image));
+  const pictureRoom = pictures.size < MAX_IMAGES;
+  const add = (kind: (typeof LAYER_KINDS)[number]) => {
+    const used = new Set(b.stack.map((l) => l.seed));
+    let seed = 1;
+    while (used.has(seed)) seed++;
+    // A distorter bends what comes after it, so it goes in at the top; everything else goes at the bottom.
+    const at = kind.top ? 0 : b.stack.length;
+    setAdding(false);
+    setOpen(at);
+    setStack(insertLayer(b.stack, at, { ...kind.make(), seed }));
+  };
 
   return (
-    <aside className="panel" aria-label="Planet settings">
+    <aside className="panel" aria-label={`${KIND_LABELS[b.kind]} settings`}>
       <div className="panel-scroll">
         <Section
-          title="Planet"
+          title={KIND_LABELS[b.kind]}
           aside={
             <Segmented
               label="How many settings to show"
@@ -46,6 +66,12 @@ export function PlanetPanel(props: {
               onKeyDown={(e) => e.stopPropagation()}
             />
           </div>
+          {b.kind === 'plane' && (
+            <p className="help">
+              A plane is a mythic realm outside any star system. For now its map is drawn as a globe, like a planet’s; flat
+              and disc worlds come later.
+            </p>
+          )}
           <div className="row">
             <label htmlFor="preset">Start from</label>
             <select
@@ -73,7 +99,7 @@ export function PlanetPanel(props: {
               onChange={(e) => set({ seed: Math.max(0, Math.min(99999, Math.round(Number(e.target.value) || 0))) }, 'seed')}
               onKeyDown={(e) => e.stopPropagation()}
             />
-            <button type="button" className="primary" onClick={props.onReroll} title="A new planet from the same settings (R)">
+            <button type="button" className="primary" onClick={props.onReroll} title="A new map from the same settings (R)">
               Reroll
             </button>
           </div>
@@ -87,42 +113,43 @@ export function PlanetPanel(props: {
         <Section title="Climate">
           <Slider label="Temperature" value={b.temp} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ temp: v }, 'temp')} />
           <Slider label="Rainfall" value={b.wet} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ wet: v }, 'wet')} />
-          {advanced && (
-            <Slider label="Axial tilt" value={b.tilt} min={0} max={1} step={0.01} format={pct} hint="More tilt means milder poles" onChange={(v) => set({ tilt: v }, 'tilt')} />
-          )}
         </Section>
 
-        <Section title="Noise layers" aside={<span className="count">{b.stack.length} of {MAX_LAYERS}</span>}>
-          <p className="help">Each layer adds a pattern to the height of the land, from top to bottom. Click a layer to change it.</p>
+        {props.facts && (
+          <SkySection body={b} parentName={props.parentName} facts={props.facts} onChange={props.onChange} onUniverse={props.onUniverse} />
+        )}
+
+        <Section title="Layers" aside={<span className="count">{b.stack.length} of {MAX_LAYERS}</span>}>
+          <p className="help">
+            The world is built from these layers, from top to bottom. Most add a pattern to the height of the land; a
+            distorter bends the layers below it, and a colour layer tints the map. Click a layer to change it.
+          </p>
           {b.stack.length === 0 && <p className="empty">No layers yet, so the planet is a flat ball. Add a layer to raise some land.</p>}
           {b.stack.map((l, i) => (
             <LayerCard
               key={i}
               layer={l}
               index={i}
-              count={b.stack.length}
+              stack={b.stack}
               thumb={props.thumbs[i]}
               advanced={advanced}
               open={open === i}
               canAdd={canAdd}
+              pictureRoom={pictureRoom}
               onToggle={() => setOpen(open === i ? null : i)}
               onChange={(patch, tag) => setStack(b.stack.map((x, k) => (k === i ? { ...x, ...patch } : x)), tag)}
               onReseed={() => setStack(b.stack.map((x, k) => (k === i ? { ...x, seed: rerollSeed(x.seed, Date.now()) } : x)))}
               onMove={(dir) => {
-                const s = b.stack.slice();
-                [s[i], s[i + dir]] = [s[i + dir], s[i]];
                 setOpen(i + dir);
-                setStack(s);
+                setStack(moveLayer(b.stack, i, dir));
               }}
               onDuplicate={() => {
-                const s = b.stack.slice();
-                s.splice(i + 1, 0, { ...l, name: l.name + ' copy', seed: rerollSeed(l.seed, i) });
                 setOpen(i + 1);
-                setStack(s);
+                setStack(insertLayer(b.stack, i + 1, { ...l, name: l.name + ' copy', seed: rerollSeed(l.seed, i), solo: false }));
               }}
               onDelete={() => {
                 setOpen(null);
-                setStack(b.stack.filter((_, k) => k !== i));
+                setStack(removeLayer(b.stack, i));
               }}
             />
           ))}
@@ -130,17 +157,22 @@ export function PlanetPanel(props: {
             type="button"
             className="add"
             disabled={!canAdd}
-            title={canAdd ? 'Add a noise layer' : `A planet can have up to ${MAX_LAYERS} layers`}
-            onClick={() => {
-              const used = new Set(b.stack.map((l) => l.seed));
-              let seed = 1;
-              while (used.has(seed)) seed++;
-              setOpen(b.stack.length);
-              setStack([...b.stack, makeLayer({ name: 'New layer', seed })]);
-            }}
+            aria-expanded={adding}
+            title={canAdd ? 'Choose a kind of layer to add' : `A planet can have up to ${MAX_LAYERS} layers`}
+            onClick={() => setAdding(!adding)}
           >
-            + Add layer
+            {adding ? 'Cancel' : '+ Add layer'}
           </button>
+          {adding && canAdd && (
+            <div className="kinds" role="group" aria-label="Kind of layer to add">
+              {LAYER_KINDS.map((k) => (
+                <button key={k.id} type="button" disabled={k.picture && !pictureRoom} title={k.picture && !pictureRoom ? 'This planet already uses 4 pictures' : k.text} onClick={() => add(k)}>
+                  <b>{k.title}</b>
+                  <span>{k.text}</span>
+                </button>
+              ))}
+            </div>
+          )}
         </Section>
 
         {advanced && (

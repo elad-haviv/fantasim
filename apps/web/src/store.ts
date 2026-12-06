@@ -1,5 +1,5 @@
 import { useCallback, useReducer, useRef } from 'react';
-import type { Body, WorldFile } from '@fantasim/core';
+import type { WorldFile } from '@fantasim/core';
 
 interface History {
   past: WorldFile[];
@@ -9,6 +9,7 @@ interface History {
 
 type Action =
   | { kind: 'set'; world: WorldFile; merge: boolean }
+  | { kind: 'quiet'; world: WorldFile }
   | { kind: 'replace'; world: WorldFile }
   | { kind: 'undo' }
   | { kind: 'redo' };
@@ -23,6 +24,9 @@ function reduce(h: History, a: Action): History {
       return a.merge
         ? { ...h, present: a.world, future: [] }
         : { past: [...h.past.slice(-LIMIT + 1), h.present], present: a.world, future: [] };
+    case 'quiet':
+      // A change that is not worth an undo step, such as which map is open.
+      return { ...h, present: a.world };
     case 'replace':
       return { past: [], present: a.world, future: [] };
     case 'undo':
@@ -42,11 +46,16 @@ export function useWorld(initial: WorldFile) {
   const [h, dispatch] = useReducer(reduce, { past: [], present: initial, future: [] });
   const last = useRef({ tag: '', at: 0 });
 
-  const setWorld = useCallback((world: WorldFile, tag = '') => {
+  const setWorld = useCallback((world: WorldFile, tag = '', held = false) => {
     const now = Date.now();
-    const merge = tag !== '' && tag === last.current.tag && now - last.current.at < 900;
+    // `held` is for a drag with the pointer down: its tag is its own, so it stays one step however slowly it goes.
+    const merge = tag !== '' && tag === last.current.tag && (held || now - last.current.at < 900);
     last.current = { tag, at: now };
     dispatch({ kind: 'set', world, merge });
+  }, []);
+  const nudgeWorld = useCallback((world: WorldFile) => {
+    last.current = { tag: '', at: 0 };
+    dispatch({ kind: 'quiet', world });
   }, []);
   const replaceWorld = useCallback((world: WorldFile) => {
     last.current = { tag: '', at: 0 };
@@ -61,15 +70,5 @@ export function useWorld(initial: WorldFile) {
     dispatch({ kind: 'redo' });
   }, []);
 
-  return { world: h.present, canUndo: h.past.length > 0, canRedo: h.future.length > 0, setWorld, replaceWorld, undo, redo };
-}
-
-export function currentBody(world: WorldFile): Body {
-  return world.bodies[world.current] ?? world.bodies[0];
-}
-
-export function withBody(world: WorldFile, body: Body): WorldFile {
-  const bodies = world.bodies.slice();
-  bodies[world.current] = body;
-  return { ...world, bodies };
+  return { world: h.present, canUndo: h.past.length > 0, canRedo: h.future.length > 0, setWorld, nudgeWorld, replaceWorld, undo, redo };
 }

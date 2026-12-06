@@ -1,10 +1,14 @@
 import { keyed, keyedInt } from './rng';
+import { emptyAnnotations } from './annotations';
 import {
   APP_VERSION,
   FORMAT_VERSION,
   GENERATOR_VERSION,
+  SKY_DEFAULTS,
   makeLayer,
+  tiltFromDegrees,
   type Body,
+  type BodyKind,
   type Layer,
   type WorldFile,
 } from './world';
@@ -88,6 +92,48 @@ export const PRESETS: Record<string, Preset> = {
       L({ name: 'Cracked crust', type: 'ridged', op: 0.2, scale: 5, seed: 6, warp: 0.8 }),
     ],
   },
+  // The three below show the wider toolkit: distorters, point gradients, the newer blends, layer masks and colour layers.
+  'Crater sea': {
+    sea: 0.5,
+    curve: 1.3,
+    temp: 0.02,
+    wet: 0.05,
+    stack: [
+      L({ name: 'Ragged edges', role: 'distort', type: 'fbm', op: 0.3, scale: 2.2, oct: 5, seed: 3 }),
+      L({ name: 'Great round land', type: 'radial', blend: 'replace', op: 1, gLon: 20, gLat: 12, gRadius: 115 }),
+      L({ name: 'Sea in the middle', type: 'radial', blend: 'difference', op: 1, gLon: 20, gLat: 12, gRadius: 52 }),
+      L({ name: 'Broken coast', type: 'fbm', op: 0.22, scale: 3.2, oct: 6, warp: 0.6, seed: 5 }),
+      L({ name: 'Rim mountains', type: 'ridged', op: 0.4, scale: 3, mask: 'inland', warp: 0.5, seed: 8 }),
+      L({ name: 'Far islands', type: 'cellular', blend: 'screen', op: 0.16, scale: 5, warp: 1, seed: 2, mask: 'layer', maskLayer: 1, maskInv: true }),
+    ],
+  },
+  'Twisted lands': {
+    sea: 0.52,
+    curve: 1.4,
+    temp: 0,
+    wet: 0.04,
+    stack: [
+      L({ name: 'The twist', role: 'distort', type: 'fbm', op: 0.45, scale: 1.3, oct: 4, warp: 0.8, seed: 6 }),
+      L({ name: 'Lands', type: 'fbm', op: 1, scale: 1.4, oct: 6, warp: 0.3 }),
+      L({ name: 'Where mountains go', type: 'cellular', op: 0.5, scale: 2.4, seed: 4, contrast: 1.6, offset: -0.2, mute: true }),
+      L({ name: 'Mountain webs', type: 'ridged', blend: 'hardlight', op: 0.55, scale: 3.4, seed: 7, mask: 'layer', maskLayer: 2 }),
+      L({ name: 'Sunken valleys', type: 'billow', blend: 'softlight', op: 0.35, scale: 5, oct: 4, seed: 9, mask: 'inland' }),
+    ],
+  },
+  'Ember world': {
+    sea: 0.44,
+    curve: 1.5,
+    temp: 0.3,
+    wet: -0.35,
+    stack: [
+      L({ name: 'Old crust', type: 'fbm', op: 1, scale: 1.2, oct: 6, warp: 0.6 }),
+      L({ name: 'Fire ranges', type: 'ridged', blend: 'hardlight', op: 0.45, scale: 2.6, warp: 0.7, seed: 3 }),
+      L({ name: 'Cracks', type: 'cellular', blend: 'subtract', op: 0.14, scale: 6, warp: 0.6, seed: 5 }),
+      L({ name: 'Lava and ash', role: 'colour', colourBy: 'height', op: 0.94, c1: '#ffcf5c', c2: '#5a1f17', c3: '#8c8581', mid: true }),
+      L({ name: 'Soot', role: 'colour', colourBy: 'pattern', colourBlend: 'multiply', type: 'billow', scale: 4, seed: 11, op: 0.4, c1: '#55504c', c3: '#ffffff', mid: false, mask: 'inland' }),
+      L({ name: 'Glowing rifts', role: 'colour', colourBy: 'pattern', colourBlend: 'screen', type: 'ridged', scale: 3.5, oct: 4, warp: 0.8, seed: 7, contrast: 3, offset: -0.5, op: 0.9, c1: '#000000', c3: '#ff8a1f', mid: false, mask: 'inland' }),
+    ],
+  },
 };
 
 export const PRESET_NAMES = Object.keys(PRESETS);
@@ -115,20 +161,28 @@ export function applyPreset(body: Body, presetName: string): Body {
   };
 }
 
-export function newBody(presetName: string, seed: number, id = 'body-1'): Body {
+/** The preset a new body of each kind starts from. */
+export const KIND_PRESETS: Record<BodyKind, string> = { planet: 'Continents', moon: 'Ice moon', plane: 'Shattered isles' };
+
+export function newBody(presetName: string, seed: number, id = 'body-1', kind: BodyKind = 'planet'): Body {
   const base: Body = {
     id,
     name: planetName(seed),
-    kind: 'planet',
+    kind,
     seed,
     cells: 40000,
     sea: 0.5,
     curve: 1.3,
     temp: 0,
     wet: 0,
-    tilt: 0.4,
+    tilt: tiltFromDegrees(SKY_DEFAULTS.tiltDeg),
     preset: presetName,
     stack: [],
+    sky: { ...SKY_DEFAULTS },
+    orbitDays: 28,
+    note: '',
+    moons: [],
+    annotations: emptyAnnotations(),
   };
   return applyPreset(base, presetName);
 }
@@ -144,8 +198,10 @@ export function newWorld(presetName = 'Continents', seed = 7341, now: Date = new
     name: `The world of ${body.name}`,
     created: iso,
     modified: iso,
-    current: 0,
-    bodies: [body],
+    current: body.id,
+    systems: [{ id: 'system-1', name: `${body.name} system`, star: { name: planetName(seed + 1), kind: 'yellow' }, bodies: [body] }],
+    planes: [],
+    portals: [],
   };
 }
 

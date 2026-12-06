@@ -1,20 +1,28 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APP_VERSION, GENERATOR_VERSION, WorldFileError, generatorChanged, newWorld, packStack, parseWorld, rerollSeed,
-  type Body, type WorldFile,
+  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
+  packStack, parseWorld, rerollSeed, selectBody, skyFacts, withBody, type Body,
 } from '@fantasim/core';
-import type { Overlay, View } from '@fantasim/render';
-import { zoomView } from '@fantasim/render';
+import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
+import { PROJECTIONS, nextProjection, zoomView } from '@fantasim/render';
 import { BIOMES, type Terrain } from '@fantasim/terrain';
 import { MapView, type HoverInfo } from './MapView';
+import { MarkCard } from './marks/MarkCard';
+import { MarksPanel } from './marks/MarksPanel';
+import { ToolHint, ToolStrip } from './marks/ToolStrip';
+import { MARK_KEYS, useMarks } from './marks/useMarks';
 import { PlanetPanel } from './panels/PlanetPanel';
+import { Crumbs, PLANES_NODE, UniverseBrowser, WORLD_NODE } from './panels/Universe';
 import { Segmented } from './panels/controls';
 import { autosave, downloadWorld, loadAutosave, loadPrefs, savePrefs } from './storage';
-import { currentBody, useWorld, withBody } from './store';
+import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
 
 interface Prefs {
   view: View;
+  /** How the map is painted. A preference of this browser, not part of the world file. */
+  mapStyle: MapStyle;
+  clouds: boolean;
   overlay: Overlay;
   overlayAlpha: number;
   graticule: boolean;
@@ -23,11 +31,15 @@ interface Prefs {
   mesh: boolean;
   advanced: boolean;
   panel: boolean;
+  /** Which tab of the left panel is open: the body's settings or the map layers. */
+  side: 'body' | 'marks';
   welcomed: boolean;
 }
 
 const DEFAULT_PREFS: Prefs = {
   view: { lon: 0, lat: 0.25, zoom: 1, proj: 'globe' },
+  mapStyle: 'atlas',
+  clouds: true,
   overlay: 'none',
   overlayAlpha: 0.75,
   graticule: false,
@@ -36,11 +48,12 @@ const DEFAULT_PREFS: Prefs = {
   mesh: false,
   advanced: false,
   panel: true,
+  side: 'body',
   welcomed: false,
 };
 
 const OVERLAYS: { value: Overlay; label: string }[] = [
-  { value: 'none', label: 'Atlas' },
+  { value: 'none', label: 'No overlay' },
   { value: 'height', label: 'Height' },
   { value: 'biome', label: 'Biomes' },
   { value: 'water', label: 'Water' },
@@ -50,12 +63,15 @@ const KEYS: [string, string][] = [
   ['Drag', 'Move the map'],
   ['Scroll', 'Zoom in and out'],
   ['Double-click', 'Centre and zoom in'],
+  ...MARK_KEYS,
   ['Arrows', 'Move the map'],
   ['+  −', 'Zoom'],
-  ['G', 'Switch between globe and flat map'],
+  ['G', 'Next map shape'],
+  ['S', 'Switch between atlas and satellite style'],
   ['O', 'Next overlay'],
   ['R', 'Reroll the planet'],
   ['[', 'Hide or show the settings'],
+  ['U', 'Open or close the Universe list'],
   ['Ctrl Z', 'Undo'],
   ['Ctrl Shift Z', 'Redo'],
   ['Ctrl S', 'Save the world as a file'],
@@ -110,7 +126,7 @@ function Legend({ overlay, terrain }: { overlay: Overlay; terrain: Terrain | nul
 }
 
 export function App() {
-  const { world, canUndo, canRedo, setWorld, replaceWorld, undo, redo } = useWorld(useMemo(() => newWorld(), []));
+  const { world, canUndo, canRedo, setWorld, nudgeWorld, replaceWorld, undo, redo } = useWorld(useMemo(() => newWorld(), []));
   const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(DEFAULT_PREFS));
   const [terrain, setTerrain] = useState<Terrain | null>(null);
   const [building, setBuilding] = useState(true);
@@ -122,8 +138,17 @@ export function App() {
   const [keysOpen, setKeysOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const body = currentBody(world);
+  // The universe browser takes the place of the settings panel; `universe` is the node it shows the details of.
+  const [universe, setUniverse] = useState<string | null>(null);
+  const here = currentRef(world);
+  const body = here.body;
   const packed = useMemo(() => packStack(body), [body]);
+  const facts = useMemo(() => skyFacts(world, body.id), [world, body.id]);
+  // Undo, redo or opening a file can remove what the browser was showing: fall back to the world.
+  const universeNode =
+    universe === null || universe === WORLD_NODE || universe === PLANES_NODE || findBody(world, universe) || findSystem(world, universe)
+      ? universe
+      : WORLD_NODE;
 
   const setPrefs = useCallback((patch: Partial<Prefs>) => setPrefsState((p) => ({ ...p, ...patch })), []);
   useEffect(() => {
@@ -184,7 +209,8 @@ export function App() {
     client.current = c;
     return () => c.dispose();
   }, [say]);
-  const terrainKey = useMemo(() => JSON.stringify({ ...body, name: '', id: '', preset: '' }), [body]);
+  // Only what the generator reads: a new name, note or moon does not rebuild the cells.
+  const terrainKey = useMemo(() => JSON.stringify([packed, body.cells]), [packed, body.cells]);
   useEffect(() => {
     if (!loaded) return;
     setBuilding(true);
@@ -193,7 +219,9 @@ export function App() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terrainKey, loaded]);
 
-  const changeBody = useCallback((b: Body, tag?: string) => setWorld(withBody(world, b), tag), [world, setWorld]);
+  const changeBody = useCallback((b: Body, tag?: string, held?: boolean) => setWorld(withBody(world, b), tag, held), [world, setWorld]);
+  const view = prefs.view;
+  const marks = useMarks({ body, changeBody, view, setView: (v) => setPrefs({ view: v }), say });
   const reroll = useCallback(() => {
     changeBody({ ...body, seed: rerollSeed(body.seed, Date.now()) });
   }, [body, changeBody]);
@@ -214,13 +242,14 @@ export function App() {
     [openText, say],
   );
 
-  const stateRef = useRef({ prefs, keysOpen });
-  stateRef.current = { prefs, keysOpen };
+  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks });
+  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && (el as HTMLInputElement).type !== 'range';
-      const { prefs: p, keysOpen: ko } = stateRef.current;
+      // Sliders, tick boxes and the colour picker take no text, so the map keys still work from them.
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && !['range', 'checkbox', 'color'].includes((el as HTMLInputElement).type);
+      const { prefs: p, keysOpen: ko, universe: uo, at } = stateRef.current;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (mod && k === 'z') {
@@ -236,14 +265,19 @@ export function App() {
       if (e.key === 'Escape') {
         if (ko) setKeysOpen(false);
         else if (typing) el!.blur();
+        else if (stateRef.current.marks.escape()) return;
+        else if (uo !== null) setUniverse(null);
         return;
       }
       if (typing) return;
+      if (!ko && stateRef.current.marks.key(e)) return e.preventDefault();
       const step = 0.35 / p.view.zoom;
-      if (k === 'g') setPrefs({ view: { ...p.view, proj: p.view.proj === 'globe' ? 'flat' : 'globe' } });
+      if (k === 'g') setPrefs({ view: { ...p.view, proj: nextProjection(p.view.proj) } });
+      else if (k === 's') setPrefs({ mapStyle: p.mapStyle === 'satellite' ? 'atlas' : 'satellite' });
       else if (k === 'o') setPrefs({ overlay: OVERLAYS[(OVERLAYS.findIndex((o) => o.value === p.overlay) + 1) % OVERLAYS.length].value });
       else if (k === 'r') reroll();
       else if (e.key === '[') setPrefs({ panel: !p.panel });
+      else if (k === 'u') setUniverse(uo === null ? at : null);
       else if (e.key === '?') setKeysOpen(!ko);
       else if (e.key === '+' || e.key === '=') setPrefs({ view: zoomView(p.view, 1.4) });
       else if (e.key === '-' || e.key === '_') setPrefs({ view: zoomView(p.view, 1 / 1.4) });
@@ -258,7 +292,14 @@ export function App() {
     return () => window.removeEventListener('keydown', onKey);
   }, [undo, redo, save, reroll, setPrefs]);
 
-  const onView = useCallback((view: View) => setPrefs({ view }), [setPrefs]);
+  const stopFly = marks.stopFly;
+  const onView = useCallback(
+    (view: View) => {
+      stopFly(); // the hand on the map wins over a flight to a mark
+      setPrefs({ view });
+    },
+    [setPrefs, stopFly],
+  );
   const onMapError = useCallback((m: string) => setFatal(m), []);
   const stats = terrain?.stats;
 
@@ -285,13 +326,16 @@ export function App() {
             { value: 'narrative', label: 'Narrative', disabled: true, title: 'History and stories arrive in a later milestone' },
           ]}
         />
-        <input
-          className="world-name"
-          aria-label="World name"
-          value={world.name}
-          onChange={(e) => setWorld({ ...world, name: e.target.value }, 'world-name')}
-          onKeyDown={(e) => e.stopPropagation()}
-        />
+        <Crumbs world={world} onOpen={setUniverse} />
+        <button
+          type="button"
+          className="universe-toggle"
+          aria-pressed={universeNode !== null}
+          onClick={() => setUniverse(universeNode === null ? body.id : null)}
+          title="Every star system, planet, moon and plane in this world (U)"
+        >
+          Universe
+        </button>
         <div className="spacer" />
         <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl Z)">
           Undo
@@ -325,15 +369,53 @@ export function App() {
       </header>
 
       <div className="main">
-        {prefs.panel && (
-          <PlanetPanel
-            body={body}
-            thumbs={thumbs}
-            advanced={prefs.advanced}
-            onAdvanced={(advanced) => setPrefs({ advanced })}
-            onChange={changeBody}
-            onReroll={reroll}
+        {universeNode !== null ? (
+          <UniverseBrowser
+            world={world}
+            focus={universeNode}
+            onFocus={setUniverse}
+            onWorld={setWorld}
+            onSelect={(id) => nudgeWorld(selectBody(world, id))}
+            onClose={() => setUniverse(null)}
+            say={say}
           />
+        ) : prefs.panel && (
+          <div className="side">
+            <div className="side-tabs">
+              <Segmented
+                label="What the panel shows"
+                value={prefs.side}
+                options={[
+                  { value: 'body', label: KIND_LABELS[body.kind], title: `The settings and noise layers of ${body.name}` },
+                  { value: 'marks', label: 'Map layers', title: 'Your own markers, paths, zones and labels, in groups you can hide' },
+                ]}
+                onChange={(side) => setPrefs({ side })}
+              />
+            </div>
+            {prefs.side === 'marks' ? (
+              <MarksPanel
+                bodyName={body.name}
+                marks={marks.data}
+                selected={marks.selected?.id ?? null}
+                active={marks.group}
+                onActive={marks.setGroup}
+                onChange={marks.change}
+                onOpen={marks.open}
+              />
+            ) : (
+              <PlanetPanel
+                body={body}
+                parentName={here.parent?.name ?? ''}
+                facts={facts}
+                onUniverse={() => setUniverse(body.id)}
+                thumbs={thumbs}
+                advanced={prefs.advanced}
+                onAdvanced={(advanced) => setPrefs({ advanced })}
+                onChange={changeBody}
+                onReroll={reroll}
+              />
+            )}
+          </div>
         )}
         <div className="stage">
           {fatal ? (
@@ -343,11 +425,14 @@ export function App() {
             </div>
           ) : (
             <MapView
+              marks={marks.map}
               packed={packed}
               layerCount={body.stack.length}
               terrain={terrain}
               view={prefs.view}
               onView={onView}
+              style={prefs.mapStyle}
+              clouds={prefs.clouds}
               overlay={prefs.overlay}
               overlayAlpha={prefs.overlayAlpha}
               graticule={prefs.graticule}
@@ -365,14 +450,30 @@ export function App() {
             <button type="button" className="panel-toggle" onClick={() => setPrefs({ panel: !prefs.panel })} title="Hide or show the settings ([)" aria-pressed={prefs.panel}>
               {prefs.panel ? '‹ Settings' : 'Settings ›'}
             </button>
-            <Segmented
-              label="Map shape"
+            <select
+              className="shape"
+              aria-label="Map shape"
+              title="Map shape (G for the next)"
               value={prefs.view.proj}
+              onChange={(e) => {
+                setPrefs({ view: { ...prefs.view, proj: e.target.value as Projection } });
+                e.target.blur(); // so the map keys work again straight away
+              }}
+            >
+              {PROJECTIONS.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            <Segmented
+              label="Map style"
+              value={prefs.mapStyle}
               options={[
-                { value: 'globe', label: 'Globe', title: 'Globe (G)' },
-                { value: 'flat', label: 'Flat map', title: 'Flat map (G)' },
+                { value: 'atlas', label: 'Atlas', title: 'Parchment atlas style (S)' },
+                { value: 'satellite', label: 'Satellite', title: 'Realistic colours, as seen from orbit (S)' },
               ]}
-              onChange={(proj) => setPrefs({ view: { ...prefs.view, proj } })}
+              onChange={(mapStyle) => setPrefs({ mapStyle })}
             />
             <Segmented label="Overlay" value={prefs.overlay} options={OVERLAYS.map((o) => ({ ...o, title: o.label + ' (O for the next)' }))} onChange={(overlay) => setPrefs({ overlay })} />
             {prefs.overlay !== 'none' && (
@@ -388,18 +489,24 @@ export function App() {
                 onChange={(e) => setPrefs({ overlayAlpha: Number(e.target.value) })}
               />
             )}
-            <label className="check">
+            <label className="check" title="Draw the rivers">
               <input type="checkbox" checked={prefs.rivers} onChange={(e) => setPrefs({ rivers: e.target.checked })} />
               Rivers
             </label>
-            <label className="check">
+            <label className="check" title="Lines of longitude and latitude, every 15 degrees">
               <input type="checkbox" checked={prefs.graticule} onChange={(e) => setPrefs({ graticule: e.target.checked })} />
               Grid
             </label>
-            <label className="check">
+            <label className="check" title="Lines that join places of equal height">
               <input type="checkbox" checked={prefs.contours} onChange={(e) => setPrefs({ contours: e.target.checked })} />
               Contours
             </label>
+            {prefs.mapStyle === 'satellite' && (
+              <label className="check" title="A layer of cloud over the satellite picture">
+                <input type="checkbox" checked={prefs.clouds} onChange={(e) => setPrefs({ clouds: e.target.checked })} />
+                Clouds
+              </label>
+            )}
             {prefs.advanced && (
               <label className="check" title="The cell mesh the planet is computed on. Drawn when the map is still.">
                 <input type="checkbox" checked={prefs.mesh} onChange={(e) => setPrefs({ mesh: e.target.checked })} />
@@ -414,6 +521,20 @@ export function App() {
           </div>
 
           <Legend overlay={prefs.overlay} terrain={terrain} />
+
+          {!fatal && <ToolStrip tool={marks.tool} onTool={marks.setTool} />}
+          {!fatal && <ToolHint tool={marks.tool} draft={marks.draft} onFinish={marks.finish} onCancel={marks.cancel} />}
+          {marks.selected && (
+            <MarkCard
+              item={marks.selected}
+              vertex={marks.vertex}
+              marks={marks.data}
+              onChange={marks.change}
+              onVertex={marks.setVertex}
+              onDelete={marks.remove}
+              onClose={marks.deselect}
+            />
+          )}
 
           {!prefs.welcomed && (
             <div className="coach" role="note">

@@ -5,7 +5,7 @@
  * 32-bit floats, so the two match closely but not bit for bit: the cells are
  * the truth, the shader is the preview.
  */
-import { hash3, type PackedStack } from '@fantasim/core';
+import { DISTORT_REACH, PackedImage, hash3, type PackedStack } from '@fantasim/core';
 
 const clamp = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
 export const smoothstep = (a: number, b: number, x: number) => {
@@ -87,57 +87,135 @@ export function fb(
   return sum / Math.max(nrm, 0.001);
 }
 
+/**
+ * A height image read at a point on the sphere, 0..1. The picture is equirectangular with north in
+ * the first row; it is read with the same two-by-two blend the GPU uses, wrapping round east to west.
+ */
+export function imageValue(img: PackedImage, x: number, y: number, z: number): number {
+  const fx = (Math.atan2(y, x) / (2 * Math.PI) + 0.5) * img.w - 0.5;
+  const fy = (0.5 - Math.asin(clamp(z, -1, 1)) / Math.PI) * img.h - 0.5;
+  const x0 = Math.floor(fx), y0 = Math.floor(fy);
+  const tx = fx - x0, ty = fy - y0;
+  const xa = ((x0 % img.w) + img.w) % img.w, xb = (xa + 1) % img.w;
+  const ya = clamp(y0, 0, img.h - 1), yb = clamp(y0 + 1, 0, img.h - 1);
+  const d = img.data;
+  const top = mix(d[ya * img.w + xa], d[ya * img.w + xb], tx);
+  const bot = mix(d[yb * img.w + xa], d[yb * img.w + xb], tx);
+  return mix(top, bot, ty) / 255;
+}
+
 /** One layer's value at a point on the unit sphere, in -1..1. */
 export function layerValue(P: PackedStack, i: number, x: number, y: number, z: number, px: number): number {
   const t = P.a[i * 4] | 0;
-  const sc = P.a[i * 4 + 3];
-  const lseed = P.c[i * 4];
-  const s = (Math.imul(lseed | 0, 131) + (P.seed | 0)) >>> 0;
-  let qx = x * sc, qy = y * sc + lseed * 3.1, qz = z * sc;
-  const w = P.b[i * 4 + 3];
-  if (w > 0) {
-    const wx = gn(qx * 0.8 + 11.3, qy * 0.8 + 11.3, qz * 0.8 + 11.3, (s + 7) >>> 0);
-    const wy = gn(qx * 0.8 + 37.1, qy * 0.8 + 37.1, qz * 0.8 + 37.1, (s + 8) >>> 0);
-    const wz = gn(qx * 0.8 + 71.7, qy * 0.8 + 71.7, qz * 0.8 + 71.7, (s + 9) >>> 0);
-    qx += w * 0.6 * wx;
-    qy += w * 0.6 * wy;
-    qz += w * 0.6 * wz;
-  }
   let v: number;
-  if (t === 0) v = gn(qx, qy, qz, s) * 1.3;
-  else if (t <= 4) v = fb(qx, qy, qz, P.b[i * 4] | 0, P.b[i * 4 + 1], P.b[i * 4 + 2], s, sc * px, t) * 1.7;
-  else if (t === 5) v = cell(qx, qy, qz, s) * 2.2 - 1;
-  else if (t === 6) v = 1 - 2 * Math.abs(z);
-  else v = 1;
+  if (t <= 5) {
+    const sc = P.a[i * 4 + 3];
+    const lseed = P.c[i * 4];
+    const s = (Math.imul(lseed | 0, 131) + (P.seed | 0)) >>> 0;
+    let qx = x * sc, qy = y * sc + lseed * 3.1, qz = z * sc;
+    const w = P.b[i * 4 + 3];
+    if (w > 0) {
+      const wx = gn(qx * 0.8 + 11.3, qy * 0.8 + 11.3, qz * 0.8 + 11.3, (s + 7) >>> 0);
+      const wy = gn(qx * 0.8 + 37.1, qy * 0.8 + 37.1, qz * 0.8 + 37.1, (s + 8) >>> 0);
+      const wz = gn(qx * 0.8 + 71.7, qy * 0.8 + 71.7, qz * 0.8 + 71.7, (s + 9) >>> 0);
+      qx += w * 0.6 * wx;
+      qy += w * 0.6 * wy;
+      qz += w * 0.6 * wz;
+    }
+    if (t === 0) v = gn(qx, qy, qz, s) * 1.3;
+    else if (t <= 4) v = fb(qx, qy, qz, P.b[i * 4] | 0, P.b[i * 4 + 1], P.b[i * 4 + 2], s, sc * px, t) * 1.7;
+    else v = cell(qx, qy, qz, s) * 2.2 - 1;
+  } else if (t === 6) v = 1 - 2 * Math.abs(z);
+  else if (t === 7) v = 1;
+  else if (t === 8) {
+    // Round a point: 1 at the centre, falling smoothly to -1 at the edge of its reach and beyond.
+    const dx = x - P.e[i * 4], dy = y - P.e[i * 4 + 1], dz = z - P.e[i * 4 + 2];
+    const ang = 2 * Math.asin(Math.min(1, 0.5 * Math.sqrt(dx * dx + dy * dy + dz * dz)));
+    v = 1 - 2 * smoothstep(0, 1, ang / Math.max(P.e[i * 4 + 3], 0.01));
+  } else if (t === 9) {
+    // Across the world: 1 at the chosen point, -1 on the far side.
+    v = x * P.e[i * 4] + y * P.e[i * 4 + 1] + z * P.e[i * 4 + 2];
+  } else {
+    // A height image: black is -1, white is 1. A layer whose picture is missing is flat.
+    const img = P.images[(P.d[i * 4 + 3] | 0) - 1];
+    v = img instanceof PackedImage ? imageValue(img, x, y, z) * 2 - 1 : 0;
+  }
   return clamp((v + P.c[i * 4 + 3]) * P.c[i * 4 + 2], -1, 1);
 }
 
-function maskValue(m: number, z: number, h: number, sea: number): number {
-  if (m === 1) return 1 - Math.abs(z);
-  if (m === 2) return smoothstep(0.3, 0.8, Math.abs(z));
-  if (m === 3) return smoothstep(sea - 0.01, sea + 0.12, h);
-  if (m === 4) return smoothstep(-0.15, 0.15, z);
-  if (m === 5) return 1 - smoothstep(-0.15, 0.15, z);
-  return 1;
+/** How much of layer `i` gets through its mask at a point, 0..1. `h` is the height so far. */
+export function maskValue(P: PackedStack, i: number, x: number, y: number, z: number, h: number, px: number): number {
+  const m = P.c[i * 4 + 1] | 0;
+  if (m === 0) return 1;
+  let k: number;
+  if (m === 1) k = 1 - Math.abs(z);
+  else if (m === 2) k = smoothstep(0.3, 0.8, Math.abs(z));
+  else if (m === 3) k = smoothstep(P.sea - 0.01, P.sea + 0.12, h);
+  else if (m === 4) k = smoothstep(-0.15, 0.15, z);
+  else if (m === 5) k = 1 - smoothstep(-0.15, 0.15, z);
+  // Another layer's pattern, read at the same place: bright lets this layer through.
+  else k = layerValue(P, P.d[i * 4 + 1] | 0, x, y, z, px) * 0.5 + 0.5;
+  return (P.d[i * 4 + 2] | 0) & 1 ? 1 - k : k;
 }
+
+/** One blend of a layer's value `v` (-1..1) into the height so far, at strength `op`. */
+export function blendHeight(b: number, h: number, v: number, op: number): number {
+  const u = v * 0.5 + 0.5;
+  if (b === 0) return h + v * 0.5 * op;
+  if (b === 1) return h - u * 0.5 * op;
+  if (b === 2) return mix(h, h * u, op);
+  if (b === 3) return mix(h, Math.max(h, u), op);
+  if (b === 4) return mix(h, Math.min(h, u), op);
+  if (b === 5) return mix(h, 1 - (1 - h) * (1 - u), op);
+  if (b === 6) return mix(h, h < 0.5 ? 2 * h * u : 1 - 2 * (1 - h) * (1 - u), op);
+  if (b === 7) return mix(h, u, op);
+  if (b === 8) return mix(h, Math.abs(h - u), op);
+  if (b === 9) return mix(h, h + u - 2 * h * u, op);
+  if (b === 10) return mix(h, u < 0.5 ? 2 * h * u : 1 - 2 * (1 - h) * (1 - u), op);
+  if (b === 11) return mix(h, (1 - 2 * u) * h * h + 2 * u * h, op);
+  return mix(h, clamp(h / Math.max(u, 0.05), 0, 1), op);
+}
+
+/** How far a distorter at full strength moves a point, as a fraction of the planet's radius. The shader has the same number. */
+const BEND = DISTORT_REACH;
 
 /** Raw height (about 0..1) from the whole stack. (x, y, z) is on the unit sphere, z points north. */
 export function rawHeight(P: PackedStack, x: number, y: number, z: number, px: number): number {
   let h = 0.5;
+  // Distorters move the place the later layers are read at. (qx, qy, qz) is that place for every layer
+  // from here on; (ox, oy, oz) is one more push that only the very next layer gets.
+  let qx = x, qy = y, qz = z;
+  let ox = 0, oy = 0, oz = 0, once = false;
   for (let i = 0; i < P.n; i++) {
+    let rx = qx, ry = qy, rz = qz;
+    if (once) {
+      rx += ox; ry += oy; rz += oz;
+      const len = Math.sqrt(rx * rx + ry * ry + rz * rz) || 1;
+      rx /= len; ry /= len; rz /= len;
+      once = false;
+    }
+    const role = P.d[i * 4] | 0;
+    if (role === 2) continue; // colour layers do not change the height
     let op = P.a[i * 4 + 2];
     if (op <= 0) continue;
-    const v = layerValue(P, i, x, y, z, px);
-    const u = v * 0.5 + 0.5;
-    op *= maskValue(P.c[i * 4 + 1] | 0, z, h, P.sea);
-    const b = P.a[i * 4 + 1] | 0;
-    if (b === 0) h += v * 0.5 * op;
-    else if (b === 1) h -= u * 0.5 * op;
-    else if (b === 2) h = mix(h, h * u, op);
-    else if (b === 3) h = mix(h, Math.max(h, u), op);
-    else if (b === 4) h = mix(h, Math.min(h, u), op);
-    else if (b === 5) h = mix(h, 1 - (1 - h) * (1 - u), op);
-    else h = mix(h, h < 0.5 ? 2 * h * u : 1 - 2 * (1 - h) * (1 - u), op);
+    op *= maskValue(P, i, rx, ry, rz, h, px);
+    if (role === 1) {
+      // Three readings of the pattern, with the axes swapped round, make a push in three directions.
+      const k = op * BEND;
+      const dx = k * layerValue(P, i, rx, ry, rz, px);
+      const dy = k * layerValue(P, i, ry, rz, rx, px);
+      const dz = k * layerValue(P, i, rz, rx, ry, px);
+      if ((P.d[i * 4 + 2] | 0) & 2) {
+        ox = dx; oy = dy; oz = dz;
+        once = true;
+      } else {
+        qx += dx; qy += dy; qz += dz;
+        const len = Math.sqrt(qx * qx + qy * qy + qz * qz) || 1;
+        qx /= len; qy /= len; qz /= len;
+      }
+      continue;
+    }
+    h = blendHeight(P.a[i * 4 + 1] | 0, h, layerValue(P, i, rx, ry, rz, px), op);
   }
   h += 0.022 * fb(x * 40 + 3, y * 40 + 3, z * 40 + 3, 9, 0.55, 2, ((P.seed | 0) + 501) >>> 0, 40 * px, 1);
   return h;

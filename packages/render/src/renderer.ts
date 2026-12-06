@@ -1,11 +1,18 @@
-import type { PackedStack } from '@fantasim/core';
+import { MAX_IMAGES, PackedImage, type PackedStack } from '@fantasim/core';
 import { FRAGMENT, VERTEX } from './shader';
-import type { Frame } from './view';
+import { PROJECTIONS, type Frame, type Projection } from './view';
 
 export type Overlay = 'none' | 'height' | 'biome' | 'water';
 const OVERLAY_ID: Record<Overlay, number> = { none: 0, height: 1, biome: 2, water: 3 };
 
+/** How the map is painted: the parchment atlas, or realistic colours as if seen from orbit. */
+export type MapStyle = 'atlas' | 'satellite';
+const PROJ_ID = Object.fromEntries(PROJECTIONS.map((p) => [p.value, p.id])) as Record<Projection, number>;
+
 export interface DrawOptions {
+  style: MapStyle;
+  /** A cloud layer over the satellite style. The atlas has none. */
+  clouds: boolean;
   overlay: Overlay;
   /** 0 to 1. */
   overlayAlpha: number;
@@ -26,6 +33,11 @@ export class MapRenderer {
   private loc = new Map<string, WebGLUniformLocation | null>();
   private thumbFbo: WebGLFramebuffer;
   private cellTex: WebGLTexture;
+  /** The layers' pictures, one texture for each place in `PackedStack.images`, and the key of what each holds. */
+  private imgTex: WebGLTexture[] = [];
+  private imgKey: string[] = [];
+  /** Called when a picture has finished loading and the map should be drawn again. */
+  onLoad: () => void = () => undefined;
   /** Device pixels per CSS pixel the canvas is currently drawn at. */
   scale = 1;
 
@@ -75,6 +87,17 @@ export class MapRenderer {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, thumbTex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.uniform1i(this.u('uCell'), 0);
+    // Units 2 and up hold the layers' pictures. They are blended between pixels and wrap round east to west.
+    for (let k = 0; k < MAX_IMAGES; k++) {
+      const t = tex(2 + k);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 0]));
+      this.imgTex.push(t);
+      this.imgKey.push('');
+      gl.uniform1i(this.u('uImg' + k), 2 + k);
+    }
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   private u(name: string) {
@@ -101,6 +124,13 @@ export class MapRenderer {
     gl.uniform4fv(this.u('uA'), P.a);
     gl.uniform4fv(this.u('uB'), P.b);
     gl.uniform4fv(this.u('uC'), P.c);
+    gl.uniform4fv(this.u('uD'), P.d);
+    gl.uniform4fv(this.u('uE'), P.e);
+    gl.uniform4fv(this.u('uK1'), P.k1);
+    gl.uniform4fv(this.u('uK2'), P.k2);
+    gl.uniform4fv(this.u('uK3'), P.k3);
+    gl.uniform1i(this.u('uNC'), P.colours);
+    this.setImages(P);
     gl.uniform1i(this.u('uN'), P.n);
     gl.uniform1f(this.u('uSeed'), P.seed);
     gl.uniform1f(this.u('uSea'), P.sea);
@@ -108,6 +138,38 @@ export class MapRenderer {
     gl.uniform1f(this.u('uTemp'), P.temp);
     gl.uniform1f(this.u('uWet'), P.wet);
     gl.uniform1f(this.u('uTilt'), P.tilt);
+  }
+
+  /** Put each picture the layers use into its texture. Only pictures that changed are sent again. */
+  private setImages(P: PackedStack) {
+    const gl = this.gl;
+    for (let k = 0; k < MAX_IMAGES; k++) {
+      const im = P.images[k];
+      const key = im ? im.key : '';
+      if (key === this.imgKey[k]) continue;
+      this.imgKey[k] = key;
+      gl.activeTexture(gl.TEXTURE2 + k);
+      gl.bindTexture(gl.TEXTURE_2D, this.imgTex[k]);
+      if (im instanceof PackedImage) {
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, im.w, im.h, 0, gl.RED, gl.UNSIGNED_BYTE, im.data);
+      } else {
+        // Clear until a colour picture has loaded, and when there is none.
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([128, 128, 128, 0]));
+        if (im) {
+          const el = new Image();
+          el.onload = () => {
+            if (this.imgKey[k] !== key) return; // replaced while it was loading
+            gl.activeTexture(gl.TEXTURE2 + k);
+            gl.bindTexture(gl.TEXTURE_2D, this.imgTex[k]);
+            gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, el);
+            gl.activeTexture(gl.TEXTURE0);
+            this.onLoad();
+          };
+          el.src = im.url;
+        }
+      }
+    }
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   /** Overlay colours by biome id, sRGB 0..255. */
@@ -132,7 +194,9 @@ export class MapRenderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1i(this.u('uMode'), 0);
-    gl.uniform1i(this.u('uProj'), F.proj === 'globe' ? 1 : 0);
+    gl.uniform1i(this.u('uProj'), PROJ_ID[F.proj] ?? 0);
+    gl.uniform1i(this.u('uStyle'), opt.style === 'satellite' ? 1 : 0);
+    gl.uniform1i(this.u('uCloud'), opt.clouds ? 1 : 0);
     gl.uniform1i(this.u('uOv'), OVERLAY_ID[opt.overlay]);
     gl.uniform1f(this.u('uOvA'), opt.overlayAlpha);
     gl.uniform1i(this.u('uGrat'), opt.graticule ? 1 : 0);

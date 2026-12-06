@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { PRESET_NAMES, newBody, packStack } from '@fantasim/core';
-import { BIOMES, biomeOf, buildMesh, buildTerrain, cell, fb, gn, nearestCell, rawHeight } from '../src';
+import {
+  BLEND_MODES, DISTORT_REACH, MASKS, NOISE_TYPES, PRESET_NAMES, currentBody, greyToUrl, makeLayer, newBody, packStack, parseWorld,
+  type Layer,
+} from '@fantasim/core';
+import golden from './golden-terrain-1.json';
+import {
+  BIOMES, biomeOf, blendHeight, buildMesh, buildTerrain, cell, fb, gn, imageValue, layerValue, maskValue, nearestCell, rawHeight,
+} from '../src';
 
 describe('noise', () => {
   it('is deterministic and bounded', () => {
@@ -153,5 +159,261 @@ describe('buildTerrain', () => {
       expect(t.stats.cells).toBe(3000);
       expect(Number.isFinite(t.elev[0])).toBe(true);
     }
+  });
+});
+
+/** The points the golden heights were taken at. */
+const goldenPoint = (t: number): [number, number, number] => {
+  const lon = t * 2.399, z = Math.cos(t * 1.7 + 0.3);
+  const r = Math.sqrt(1 - z * z);
+  return [r * Math.cos(lon), r * Math.sin(lon), z];
+};
+const pt = (lonDeg: number, latDeg: number): [number, number, number] => {
+  const lon = (lonDeg * Math.PI) / 180, lat = (latDeg * Math.PI) / 180;
+  return [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)];
+};
+const bodyOf = (stack: Layer[]) => ({ ...newBody('Continents', 7341), stack });
+/** Height from the stack alone, without the fine grain rawHeight adds on top of every planet. */
+const PX = 100; // a sample so coarse that every noise octave, and the grain, fades to nothing
+const flat = (v: number, over: Partial<Layer> = {}) => makeLayer({ type: 'solid', blend: 'replace', op: 1, offset: v * 2 - 2, ...over });
+
+describe('layers from before the wider toolkit', () => {
+  it('give exactly the heights they gave (generator terrain-1)', () => {
+    // golden-terrain-1.json was written by the code as it stood before distorters, new blends and the rest.
+    for (const [name, heights] of Object.entries(golden.heights)) {
+      const P = packStack(newBody(name, 7341));
+      heights.forEach((h, t) => expect(rawHeight(P, ...goldenPoint(t), 0.01)).toBe(h));
+    }
+  });
+  it('pack to the same numbers from an old file', () => {
+    const P = packStack(currentBody(parseWorld(golden.file)));
+    // The lists are longer now (more layers fit), but the old layers sit in the same places with the same values.
+    expect(Array.from(P.a.slice(0, golden.a.length))).toEqual(golden.a);
+    expect(Array.from(P.b.slice(0, golden.b.length))).toEqual(golden.b);
+    expect(Array.from(P.c.slice(0, golden.c.length))).toEqual(golden.c);
+    for (let i = 0; i < P.n; i++) expect(Array.from(P.d.slice(i * 4, i * 4 + 4))).toEqual([0, 0, 4, 0]);
+    expect(P.colours).toBe(0);
+    expect(P.images).toEqual([]);
+  });
+  it('keep their places in the lists the generator reads by number', () => {
+    expect(NOISE_TYPES.slice(0, 8)).toEqual(['perlin', 'fbm', 'ridged', 'billow', 'turbulence', 'cellular', 'gradient', 'solid']);
+    expect(BLEND_MODES.slice(0, 7)).toEqual(['add', 'subtract', 'multiply', 'max', 'min', 'screen', 'overlay']);
+    expect(MASKS.slice(0, 6)).toEqual(['none', 'equator', 'poles', 'inland', 'north', 'south']);
+  });
+});
+
+describe('blend modes', () => {
+  const B = (name: (typeof BLEND_MODES)[number]) => BLEND_MODES.indexOf(name);
+  it('does nothing at zero strength, whatever the blend', () => {
+    for (let b = 0; b < BLEND_MODES.length; b++) expect(blendHeight(b, 0.37, 0.6, 0)).toBeCloseTo(0.37, 12);
+  });
+  it('works out each blend at full strength', () => {
+    const h = 0.6, v = 0.4, u = 0.7; // u is v moved to 0..1
+    expect(blendHeight(B('add'), h, v, 1)).toBeCloseTo(0.8);
+    expect(blendHeight(B('subtract'), h, v, 1)).toBeCloseTo(0.25);
+    expect(blendHeight(B('multiply'), h, v, 1)).toBeCloseTo(0.42);
+    expect(blendHeight(B('max'), h, v, 1)).toBeCloseTo(0.7);
+    expect(blendHeight(B('min'), h, v, 1)).toBeCloseTo(0.6);
+    expect(blendHeight(B('screen'), h, v, 1)).toBeCloseTo(0.88);
+    expect(blendHeight(B('overlay'), h, v, 1)).toBeCloseTo(1 - 2 * 0.4 * 0.3);
+    expect(blendHeight(B('overlay'), 0.3, v, 1)).toBeCloseTo(2 * 0.3 * u);
+    expect(blendHeight(B('replace'), h, v, 1)).toBeCloseTo(0.7);
+    expect(blendHeight(B('replace'), h, v, 0.5)).toBeCloseTo(0.65); // the average
+    expect(blendHeight(B('difference'), h, v, 1)).toBeCloseTo(0.1);
+    expect(blendHeight(B('exclusion'), h, v, 1)).toBeCloseTo(0.6 + 0.7 - 2 * 0.42);
+    expect(blendHeight(B('hardlight'), h, v, 1)).toBeCloseTo(1 - 2 * 0.4 * 0.3);
+    expect(blendHeight(B('hardlight'), h, -0.4, 1)).toBeCloseTo(2 * 0.6 * 0.3);
+    expect(blendHeight(B('softlight'), h, v, 1)).toBeCloseTo((1 - 1.4) * 0.36 + 1.4 * 0.6);
+    expect(blendHeight(B('softlight'), h, 0, 1)).toBeCloseTo(h); // mid grey leaves the land alone
+    expect(blendHeight(B('divide'), 0.3, v, 1)).toBeCloseTo(0.3 / 0.7);
+    expect(blendHeight(B('divide'), h, -1, 1)).toBe(1); // never past the top
+  });
+  it('reaches the height through the stack for every blend', () => {
+    for (const blend of BLEND_MODES) {
+      const P = packStack(bodyOf([flat(0.6), makeLayer({ type: 'solid', blend, op: 0.8, offset: -0.6 })]));
+      expect(rawHeight(P, ...pt(10, 20), PX)).toBeCloseTo(blendHeight(BLEND_MODES.indexOf(blend), 0.6, 0.4, 0.8), 6);
+    }
+  });
+});
+
+describe('gradients', () => {
+  it('round a point: highest at the centre, lowest at the edge of its reach and beyond', () => {
+    const P = packStack(bodyOf([makeLayer({ type: 'radial', gLon: 40, gLat: 30, gRadius: 50 })]));
+    expect(layerValue(P, 0, ...pt(40, 30), PX)).toBeCloseTo(1, 5);
+    expect(layerValue(P, 0, ...pt(40, 55), PX)).toBeCloseTo(0, 5); // half way: 25 of 50 degrees
+    expect(layerValue(P, 0, ...pt(40, 80), PX)).toBeCloseTo(-1, 5);
+    expect(layerValue(P, 0, ...pt(-140, -30), PX)).toBe(-1);
+    // It is round: the same value at the same distance in any direction.
+    expect(layerValue(P, 0, ...pt(40, 10), PX)).toBeCloseTo(layerValue(P, 0, ...pt(40, 50), PX), 5);
+    let last = 2;
+    for (let d = 0; d <= 50; d += 5) {
+      const v = layerValue(P, 0, ...pt(40, 30 + d), PX);
+      expect(v).toBeLessThan(last);
+      last = v;
+    }
+  });
+  it('across the world: 1 at the chosen point, -1 on the far side, 0 a quarter turn away', () => {
+    const P = packStack(bodyOf([makeLayer({ type: 'linear', gLon: -60, gLat: 20 })]));
+    expect(layerValue(P, 0, ...pt(-60, 20), PX)).toBeCloseTo(1, 5);
+    expect(layerValue(P, 0, ...pt(120, -20), PX)).toBeCloseTo(-1, 5);
+    expect(layerValue(P, 0, ...pt(30, 0), PX)).toBeCloseTo(0, 5);
+  });
+  it('take contrast and offset like any pattern', () => {
+    const P = packStack(bodyOf([makeLayer({ type: 'linear', gLon: 0, gLat: 90, contrast: 2, offset: 0.25 })]));
+    expect(layerValue(P, 0, ...pt(0, 0), PX)).toBeCloseTo(0.5, 5);
+    expect(layerValue(P, 0, ...pt(0, 90), PX)).toBe(1);
+  });
+  it('still has the equator-to-poles gradient and the flat value', () => {
+    const P = packStack(bodyOf([makeLayer({ type: 'gradient' }), makeLayer({ type: 'solid' })]));
+    expect(layerValue(P, 0, ...pt(0, 0), PX)).toBeCloseTo(1);
+    expect(layerValue(P, 0, ...pt(0, 30), PX)).toBeCloseTo(0);
+    expect(layerValue(P, 1, ...pt(7, 7), PX)).toBe(1);
+  });
+});
+
+describe('masks', () => {
+  const at = pt(25, 40);
+  it('by another layer: bright lets the layer through, dark keeps it out, even when that layer is switched off', () => {
+    const maskLayer = makeLayer({ type: 'linear', gLon: 0, gLat: 90, mute: true });
+    const P = packStack(bodyOf([maskLayer, flat(0.5), makeLayer({ type: 'solid', op: 0.4, mask: 'layer', maskLayer: 0 })]));
+    const north = pt(0, 90), south = pt(0, -90), equator = pt(50, 0);
+    expect(maskValue(P, 2, ...north, 0.5, PX)).toBeCloseTo(1);
+    expect(maskValue(P, 2, ...south, 0.5, PX)).toBeCloseTo(0);
+    expect(maskValue(P, 2, ...equator, 0.5, PX)).toBeCloseTo(0.5);
+    expect(rawHeight(P, ...north, PX)).toBeCloseTo(0.7);
+    expect(rawHeight(P, ...equator, PX)).toBeCloseTo(0.6);
+    expect(rawHeight(P, ...south, PX)).toBeCloseTo(0.5);
+  });
+  it('turned round: the layer acts where the mask kept it out', () => {
+    for (const mask of MASKS) {
+      if (mask === 'none') continue;
+      const stack = (maskInv: boolean) => [makeLayer({ type: 'radial', mute: true }), makeLayer({ type: 'solid', mask, maskLayer: mask === 'layer' ? 0 : -1, maskInv })];
+      const a = maskValue(packStack(bodyOf(stack(false))), 1, ...at, 0.55, PX);
+      const b = maskValue(packStack(bodyOf(stack(true))), 1, ...at, 0.55, PX);
+      expect(a + b).toBeCloseTo(1, 6);
+      expect(a).toBeGreaterThanOrEqual(0);
+      expect(a).toBeLessThanOrEqual(1);
+    }
+  });
+  it('leaves an unmasked layer whole, turned round or not', () => {
+    const P = packStack(bodyOf([makeLayer({ maskInv: true })]));
+    expect(maskValue(P, 0, ...at, 0.5, PX)).toBe(1);
+  });
+});
+
+describe('distorters', () => {
+  // A step from low to high across the equator, sharp enough to see where it has been moved to.
+  const step = makeLayer({ type: 'linear', gLon: 0, gLat: 90, blend: 'replace', op: 1, contrast: 4 });
+  const push = (over: Partial<Layer> = {}) => makeLayer({ role: 'distort', type: 'solid', op: 0.5, ...over });
+  const here = pt(30, 5);
+  /** Where a flat distorter of the given strength sends `here`: every axis pushed by the same amount. */
+  const pushed = (op: number): [number, number, number] => {
+    const q = here.map((v) => v + op * DISTORT_REACH);
+    const len = Math.hypot(...q);
+    return [q[0] / len, q[1] / len, q[2] / len];
+  };
+  const stepAt = (p: [number, number, number]) => rawHeight(packStack(bodyOf([step])), ...p, PX);
+
+  it('adds no height itself', () => {
+    expect(rawHeight(packStack(bodyOf([push()])), ...here, PX)).toBe(0.5);
+  });
+  it('moves the place the layers after it are read at', () => {
+    expect(rawHeight(packStack(bodyOf([push(), step])), ...here, PX)).toBeCloseTo(stepAt(pushed(0.5)), 10);
+    expect(stepAt(pushed(0.5))).not.toBeCloseTo(stepAt(here), 2);
+  });
+  it('does not bend the layers before it', () => {
+    expect(rawHeight(packStack(bodyOf([step, push()])), ...here, PX)).toBe(stepAt(here));
+  });
+  it('does nothing when switched off or at zero strength', () => {
+    expect(rawHeight(packStack(bodyOf([push({ mute: true }), step])), ...here, PX)).toBe(stepAt(here));
+    expect(rawHeight(packStack(bodyOf([push({ op: 0 }), step])), ...here, PX)).toBe(stepAt(here));
+  });
+  it('can bend only the next layer', () => {
+    const add = makeLayer({ type: 'linear', gLon: 0, gLat: 90, blend: 'add', op: 0.2 });
+    const one = (p: [number, number, number]) => rawHeight(packStack(bodyOf([add])), ...p, PX) - 0.5;
+    const next = rawHeight(packStack(bodyOf([push({ reach: 'next' }), step, add])), ...here, PX);
+    expect(next).toBeCloseTo(stepAt(pushed(0.5)) + one(here), 10);
+    const all = rawHeight(packStack(bodyOf([push({ reach: 'all' }), step, add])), ...here, PX);
+    expect(all).toBeCloseTo(stepAt(pushed(0.5)) + one(pushed(0.5)), 10);
+  });
+  it('is held back by its mask', () => {
+    // The southern-half mask is 0 well north of the equator, so the distorter does nothing there.
+    const north = pt(30, 40);
+    const P = packStack(bodyOf([push({ mask: 'south' }), step]));
+    expect(rawHeight(P, ...north, PX)).toBe(rawHeight(packStack(bodyOf([step])), ...north, PX));
+  });
+  it('bends with a noise pattern, and keeps the planet the same for the same file', () => {
+    const stack = [makeLayer({ role: 'distort', type: 'fbm', op: 0.6, scale: 2 }), makeLayer({ type: 'ridged', op: 0.8 })];
+    const bent = packStack(bodyOf(stack)), plain = packStack(bodyOf([stack[1]]));
+    let moved = 0;
+    for (let t = 0; t < 50; t++) {
+      const p = goldenPoint(t);
+      const h = rawHeight(bent, ...p, 0.01);
+      expect(h).toBe(rawHeight(bent, ...p, 0.01));
+      expect(Number.isFinite(h)).toBe(true);
+      if (Math.abs(h - rawHeight(plain, ...p, 0.01)) > 0.01) moved++;
+    }
+    expect(moved).toBeGreaterThan(25);
+  });
+});
+
+describe('height images', () => {
+  // 4 wide, 2 high. Top row (north): 0, 80, 160, 240. Bottom row (south): 255, 255, 255, 255.
+  const data = Uint8Array.from([0, 80, 160, 240, 255, 255, 255, 255]);
+  const image = { kind: 'height' as const, w: 4, h: 2, url: greyToUrl(data) };
+  const P = packStack(bodyOf([makeLayer({ type: 'image', blend: 'replace', op: 1, image })]));
+  const img = P.images[0] as Parameters<typeof imageValue>[0];
+  // Texel centres: longitudes -135, -45, 45, 135; latitudes 45 (top row) and -45.
+  it('reads a texel centre exactly', () => {
+    expect(imageValue(img, ...pt(-135, 45))).toBeCloseTo(0, 6);
+    expect(imageValue(img, ...pt(-45, 45))).toBeCloseTo(80 / 255, 6);
+    expect(imageValue(img, ...pt(45, 45))).toBeCloseTo(160 / 255, 6);
+    expect(imageValue(img, ...pt(135, -45))).toBeCloseTo(1, 6);
+  });
+  it('blends between texels', () => {
+    expect(imageValue(img, ...pt(0, 45))).toBeCloseTo(120 / 255, 6);
+    expect(imageValue(img, ...pt(-45, 0))).toBeCloseTo((80 + 255) / 2 / 255, 6);
+  });
+  it('wraps round from east to west and stops at the poles', () => {
+    // Half way between the last column (240) and the first (0), on the far side of the world.
+    expect(imageValue(img, ...pt(179.999, 45))).toBeCloseTo(120 / 255, 3);
+    expect(imageValue(img, ...pt(-179.999, 45))).toBeCloseTo(120 / 255, 3);
+    expect(imageValue(img, ...pt(-135, 89.9))).toBeCloseTo(0, 6);
+    expect(imageValue(img, ...pt(10, -89.9))).toBeCloseTo(1, 6);
+  });
+  it('sets the height of the land: black is low, white is high', () => {
+    expect(layerValue(P, 0, ...pt(-135, 45), PX)).toBeCloseTo(-1, 6);
+    expect(rawHeight(P, ...pt(-135, 45), PX)).toBeCloseTo(0, 6);
+    expect(rawHeight(P, ...pt(45, 45), PX)).toBeCloseTo(160 / 255, 6);
+    expect(rawHeight(P, ...pt(45, -45), PX)).toBeCloseTo(1, 6);
+  });
+  it('is flat when the picture is missing', () => {
+    const none = packStack(bodyOf([makeLayer({ type: 'image', blend: 'replace', op: 1 })]));
+    expect(layerValue(none, 0, ...pt(3, 4), PX)).toBe(0);
+    expect(rawHeight(none, ...pt(3, 4), PX)).toBe(0.5);
+  });
+  it('reaches the cells the worker builds, through a file', () => {
+    // North half black, south half white: with the sea at half height, land is the southern half.
+    const half = Uint8Array.from({ length: 16 * 8 }, (_, i) => (i < 64 ? 0 : 255));
+    const body = { ...bodyOf([makeLayer({ type: 'image', blend: 'replace', op: 1, image: { kind: 'height', w: 16, h: 8, url: greyToUrl(half) } })]), cells: 3000 };
+    const world = { format: 'fantasim', formatVersion: 1, systems: [{ bodies: [body] }] };
+    const T = buildTerrain(currentBody(parseWorld(JSON.stringify(world))));
+    let wrong = 0;
+    for (let i = 0; i < T.mesh.n; i++) {
+      const z = T.mesh.xyz[i * 3 + 2];
+      if (Math.abs(z) > 0.3 && T.elev[i] > 0 !== z < 0) wrong++;
+    }
+    expect(wrong).toBe(0);
+    expect(T.stats.landFraction).toBeGreaterThan(0.4);
+    expect(T.stats.landFraction).toBeLessThan(0.6);
+  });
+});
+
+describe('colour layers', () => {
+  it('never change the height', () => {
+    const base = newBody('Continents', 7341);
+    const withColour = { ...base, stack: [makeLayer({ role: 'colour', colourBy: 'pattern', op: 1 }), ...base.stack, makeLayer({ role: 'colour', op: 1 })] };
+    const A = packStack(base), B = packStack(withColour);
+    for (let t = 0; t < 12; t++) expect(rawHeight(B, ...goldenPoint(t), 0.01)).toBe(rawHeight(A, ...goldenPoint(t), 0.01));
   });
 });

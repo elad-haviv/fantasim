@@ -1,21 +1,23 @@
 /**
  * The map is one fragment shader. For each pixel it undoes the projection to
  * find the point on the sphere, runs the noise layer stack there, and inks the
- * result in the parchment style. Because the terrain is a function and not a
+ * result, in the parchment atlas style or in satellite colours. Because the terrain is a function and not a
  * picture, it follows a slider as you drag it and adds finer octaves as you
  * zoom, and the coastline (where height crosses sea level) stays a crisp line.
  *
  * The noise functions here are mirrored on the CPU in @fantasim/terrain.
  */
+import { DISTORT_REACH, MAX_LAYERS } from '@fantasim/core';
+
 export const VERTEX = `#version 300 es
 in vec2 a;void main(){gl_Position=vec4(a,0.,1.);}`;
 
 export const FRAGMENT = `#version 300 es
 precision highp float;precision highp int;
 #define PI 3.14159265
-const int ML=8;
-uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ;uniform mat3 uRot;
-uniform vec4 uA[ML],uB[ML],uC[ML];uniform float uSeed,uSea,uCurve,uTemp,uWet,uTilt,uOvA;uniform vec2 uRB;
+const int ML=${MAX_LAYERS};const float BEND=${DISTORT_REACH.toFixed(4)};
+uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ,uStyle,uCloud;uniform mat3 uRot;
+uniform vec4 uA[ML],uB[ML],uC[ML],uD[ML],uE[ML],uK1[ML],uK2[ML],uK3[ML];uniform int uNC;uniform sampler2D uImg0,uImg1,uImg2,uImg3;uniform float uSeed,uSea,uCurve,uTemp,uWet,uTilt,uOvA;uniform vec2 uRB;
 uniform sampler2D uCell;uniform vec3 uPal[16];
 out vec4 o;
 uint h3(ivec3 p,uint s){uint h=uint(p.x)*0x8da6b343u^uint(p.y)*0xd8163841u^uint(p.z)*0xcb1ab31fu^(s*0x9e3779b9u);h^=h>>15;h*=0x2c1b3c6du;h^=h>>12;h*=0x297a2d39u;h^=h>>15;return h;}
@@ -31,44 +33,108 @@ float fb(vec3 q,int oct,float gain,float lac,uint s,float fpx,int kind){float a=
   if(kind==2){n=1.-sqrt(n*n+.0009)*1.6;n=n*n*2.-1.;}else if(kind==3){n=sqrt(n*n+.01)*2.2-1.;}else if(kind==4){n=sqrt(abs(n))*2.-1.1;}
   sum+=n*w;}nrm+=a;a*=gain;f*=lac;}
  return sum/max(nrm,.001);}
-float layerV(int i,vec3 p,float px){int t=int(uA[i].x);float sc=uA[i].w;uint s=uint(uC[i].x)*131u+uint(uSeed);
- vec3 q=p*sc+vec3(0.,uC[i].x*3.1,0.);float w=uB[i].w;
- if(w>0.)q+=w*.6*vec3(gn(q*.8+11.3,s+7u),gn(q*.8+37.1,s+8u),gn(q*.8+71.7,s+9u));
- float v=0.;
- if(t==0)v=gn(q,s)*1.3;
- else if(t<=4)v=fb(q,int(uB[i].x),uB[i].y,uB[i].z,s,sc*px,t)*1.7;
- else if(t==5)v=cell(q,s)*2.2-1.;
+// A layer's picture, read at a point on the sphere. Equirectangular, north in the first row. No picture: mid grey, clear.
+vec4 img(int s,vec3 p){vec2 uv=vec2(atan(p.y,p.x)/(2.*PI)+.5,.5-asin(clamp(p.z,-1.,1.))/PI);
+ if(s==1)return textureLod(uImg0,uv,0.);if(s==2)return textureLod(uImg1,uv,0.);if(s==3)return textureLod(uImg2,uv,0.);if(s==4)return textureLod(uImg3,uv,0.);
+ return vec4(.5,.5,.5,0.);}
+float layerV(int i,vec3 p,float px){int t=int(uA[i].x);float v=0.;
+ if(t<=5){float sc=uA[i].w;uint s=uint(uC[i].x)*131u+uint(uSeed);
+  vec3 q=p*sc+vec3(0.,uC[i].x*3.1,0.);float w=uB[i].w;
+  if(w>0.)q+=w*.6*vec3(gn(q*.8+11.3,s+7u),gn(q*.8+37.1,s+8u),gn(q*.8+71.7,s+9u));
+  if(t==0)v=gn(q,s)*1.3;
+  else if(t<=4)v=fb(q,int(uB[i].x),uB[i].y,uB[i].z,s,sc*px,t)*1.7;
+  else v=cell(q,s)*2.2-1.;}
  else if(t==6)v=1.-2.*abs(p.z);
- else v=1.;
+ else if(t==7)v=1.;
+ else if(t==8){float a=2.*asin(min(1.,.5*length(p-uE[i].xyz)));v=1.-2.*smoothstep(0.,1.,a/max(uE[i].w,.01));}
+ else if(t==9)v=dot(p,uE[i].xyz);
+ else v=img(int(uD[i].w),p).r*2.-1.;
  return clamp((v+uC[i].w)*uC[i].z,-1.,1.);}
-float maskV(int m,vec3 p,float h){if(m==1)return 1.-abs(p.z);if(m==2)return smoothstep(.3,.8,abs(p.z));if(m==3)return smoothstep(uSea-.01,uSea+.12,h);if(m==4)return smoothstep(-.15,.15,p.z);if(m==5)return 1.-smoothstep(-.15,.15,p.z);return 1.;}
-float height(vec3 p,float px){float h=.5;
- for(int i=0;i<ML;i++){if(i>=uN)break;float op=uA[i].z;if(op<=0.)continue;float v=layerV(i,p,px),u=v*.5+.5;op*=maskV(int(uC[i].y),p,h);int b=int(uA[i].y);
-  if(b==0)h+=v*.5*op;else if(b==1)h-=u*.5*op;else if(b==2)h=mix(h,h*u,op);else if(b==3)h=mix(h,max(h,u),op);else if(b==4)h=mix(h,min(h,u),op);
-  else if(b==5)h=mix(h,1.-(1.-h)*(1.-u),op);else h=mix(h,h<.5?2.*h*u:1.-2.*(1.-h)*(1.-u),op);}
+float maskV(int i,vec3 p,float h,float px){int m=int(uC[i].y);if(m==0)return 1.;float k;
+ if(m==1)k=1.-abs(p.z);else if(m==2)k=smoothstep(.3,.8,abs(p.z));else if(m==3)k=smoothstep(uSea-.01,uSea+.12,h);else if(m==4)k=smoothstep(-.15,.15,p.z);else if(m==5)k=1.-smoothstep(-.15,.15,p.z);
+ else k=layerV(int(uD[i].y),p,px)*.5+.5;
+ return (int(uD[i].z)&1)==1?1.-k:k;}
+float blendH(int b,float h,float v,float op){float u=v*.5+.5;
+ if(b==0)return h+v*.5*op;if(b==1)return h-u*.5*op;if(b==2)return mix(h,h*u,op);if(b==3)return mix(h,max(h,u),op);if(b==4)return mix(h,min(h,u),op);
+ if(b==5)return mix(h,1.-(1.-h)*(1.-u),op);if(b==6)return mix(h,h<.5?2.*h*u:1.-2.*(1.-h)*(1.-u),op);
+ if(b==7)return mix(h,u,op);if(b==8)return mix(h,abs(h-u),op);if(b==9)return mix(h,h+u-2.*h*u,op);
+ if(b==10)return mix(h,u<.5?2.*h*u:1.-2.*(1.-h)*(1.-u),op);if(b==11)return mix(h,(1.-2.*u)*h*h+2.*u*h,op);
+ return mix(h,clamp(h/max(u,.05),0.,1.),op);}
+// A distorter's push: three readings of its pattern with the axes swapped round.
+vec3 bend(int i,vec3 r,float px){return vec3(layerV(i,r,px),layerV(i,r.yzx,px),layerV(i,r.zxy,px));}
+// q is where the layers from here on are read; o is one more push that only the very next layer gets.
+float height(vec3 p,float px){float h=.5;vec3 q=p,o=vec3(0.);bool once=false;
+ for(int i=0;i<ML;i++){if(i>=uN)break;vec3 r=q;if(once){r=normalize(q+o);once=false;}
+  int role=int(uD[i].x);if(role==2)continue;float op=uA[i].z;if(op<=0.)continue;op*=maskV(i,r,h,px);
+  if(role==1){vec3 d=op*BEND*bend(i,r,px);if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
+  h=blendH(int(uA[i].y),h,layerV(i,r,px),op);}
  h+=.022*fb(p*40.+3.,9,.55,2.,uint(uSeed)+501u,40.*px,1);
  return h;}
+// A colour layer's colour at a point; alpha is how much of the point it covers before its opacity.
+vec4 layerC(int i,vec3 r,float px,float e,float t,float m){int by=int(uK1[i].w);
+ if(by==6)return img(int(uD[i].w),r);
+ if(by==0)return vec4(uK1[i].rgb,1.);
+ float g;if(by==1)g=layerV(i,r,px)*.5+.5;else if(by==2)g=e*.5+.5;else if(by==3)g=abs(asin(clamp(r.z,-1.,1.)))/(PI/2.);else if(by==4)g=t;else g=m;
+ g=clamp(g,0.,1.);
+ return vec4(uK3[i].w>.5?(g<.5?mix(uK1[i].rgb,uK2[i].rgb,g*2.):mix(uK2[i].rgb,uK3[i].rgb,g*2.-1.)):mix(uK1[i].rgb,uK3[i].rgb,g),1.);}
+// The colour layers laid over the map's own colours, in stack order. Distorters bend them as they bend the height.
+// Masks that read the height use the finished height here.
+vec3 paint(vec3 col,vec3 p,float px,float h,float e,float t,float m,float shd){vec3 q=p,o=vec3(0.);bool once=false;
+ for(int i=0;i<ML;i++){if(i>=uN)break;vec3 r=q;if(once){r=normalize(q+o);once=false;}
+  int role=int(uD[i].x);if(role==0)continue;float op=uA[i].z;if(op<=0.)continue;op*=maskV(i,r,h,px);
+  if(role==1){vec3 d=op*BEND*bend(i,r,px);if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
+  vec4 c=layerC(i,r,px,e,t,m);vec3 k=c.rgb;int bm=int(uK2[i].w);
+  if(bm==0){if((int(uD[i].z)&4)==4)k*=shd;}
+  else if(bm==1)k=col*k;else if(bm==2)k=1.-(1.-col)*(1.-k);else k=mix(2.*col*k,1.-2.*(1.-col)*(1.-k),step(.5,col));
+  col=mix(col,k,op*c.a);}
+ return col;}
 float elev(float h){float c=h-uSea;return c>0.?pow(clamp(c/(1.-uSea),0.,1.),uCurve):c/max(uSea,.05);}
 float tempF(vec3 p,float e){return clamp(1.03-pow(abs(p.z),1.3)*(1.3-uTilt*.45)-max(e,0.)*.55+uTemp+gn(p*3.+9.,91u)*.07,0.,1.);}
 float moistF(vec3 p,float px){float n=fb(p*2.3+5.,5,.5,2.,uint(uSeed)+77u,2.3*px,1)*1.6*.5+.5;float lat=asin(clamp(p.z,-1.,1.));float band=.5+.4*cos(lat*6.);return clamp(mix(n,band,.4)+uWet,0.,1.);}
-vec3 biome(float t,float m,float e){
+// Land colour from climate. sat picks the satellite palette over the parchment one.
+vec3 biome(float t,float m,float e,bool sat){
  vec3 tundra=vec3(.82,.80,.68),taiga=vec3(.64,.70,.56),forest=vec3(.67,.74,.52),grass=vec3(.82,.82,.57),desert=vec3(.91,.80,.57),savanna=vec3(.86,.78,.50),jungle=vec3(.52,.68,.46),rock=vec3(.74,.67,.57),snow=vec3(.96,.95,.92);
+ if(sat){tundra=vec3(.55,.56,.44);taiga=vec3(.20,.36,.25);forest=vec3(.22,.42,.19);grass=vec3(.47,.58,.26);desert=vec3(.82,.70,.46);savanna=vec3(.66,.62,.30);jungle=vec3(.10,.36,.14);rock=vec3(.48,.43,.38);snow=vec3(.95,.96,.98);}
  vec3 dry=mix(tundra,desert,smoothstep(.22,.55,t));vec3 mid=mix(tundra,mix(grass,savanna,smoothstep(.62,.8,t)),smoothstep(.2,.42,t));
  vec3 wet=mix(taiga,mix(forest,jungle,smoothstep(.62,.8,t)),smoothstep(.28,.48,t));
  vec3 c=m<.45?mix(dry,mid,smoothstep(.18,.45,m)):mix(mid,wet,smoothstep(.45,.68,m));
  c=mix(c,rock,smoothstep(.42,.7,e));c=mix(c,snow,max(1.-smoothstep(.09,.16,t),smoothstep(.72,.9,e)));return c;}
+// Equal Earth projection (Savric, Patterson and Jenny, 2018). The same numbers are in view.ts.
+const float EA1=1.340264,EA2=-.081106,EA3=.000893,EA4=.003796,EM=.8660254,EYMAX=1.3173628,SQ2=1.41421356;
+float eeY(float t){float t2=t*t,t6=t2*t2*t2;return t*(EA1+EA2*t2+t6*(EA3+EA4*t2));}
+float eeD(float t){float t2=t*t,t6=t2*t2*t2;return EA1+3.*EA2*t2+t6*(7.*EA3+9.*EA4*t2);}
 vec3 ramp(float t,vec3 a,vec3 b,vec3 c,vec3 d){t=clamp(t,0.,1.)*3.;return t<1.?mix(a,b,t):t<2.?mix(b,c,t-1.):mix(c,d,t-2.);}
 void main(){
- vec3 p;float px;
- // Mode 2: one layer on its own as a small equirectangular thumbnail.
+ vec3 p,q=vec3(0.,0.,1.);float px,edge=9.;
+ // Mode 2: one layer on its own as a small equirectangular thumbnail. A layer that shapes or bends is drawn here;
+ // a colour layer may need the height and the climate, so it is drawn further down.
  if(uMode==2){float lon=gl_FragCoord.x/uRB.x*2.*PI-PI,lat=gl_FragCoord.y/uRB.y*PI-PI/2.;p=vec3(cos(lat)*cos(lon),cos(lat)*sin(lon),sin(lat));px=2.*PI/uRB.x;
-  o=vec4(vec3(layerV(uSolo,p,px)*.5+.5),1.);return;}
- vec2 s=(gl_FragCoord.xy-uCenter)/uK;vec3 q;px=1./uK;
- if(uProj==1){float r2=dot(s,s);if(r2>1.){float g=smoothstep(1.06,1.,sqrt(r2))*.3;o=vec4(vec3(.45,.6,.8)*g,g);return;}q=vec3(s,sqrt(1.-r2));px/=max(q.z,.25);}
- else{if(abs(s.x)>PI||abs(s.y)>PI/2.){o=vec4(0.);return;}q=vec3(cos(s.y)*sin(s.x),sin(s.y),cos(s.y)*cos(s.x));}
- p=uRot*q;
+  if(int(uD[uSolo].x)!=2){o=vec4(vec3(layerV(uSolo,p,px)*.5+.5),1.);return;}}
+ else{
+ vec2 s=(gl_FragCoord.xy-uCenter)/uK;px=1./uK;
+ // Undo the projection: 0 flat (equirectangular), 1 globe, 2 Mollweide, 3 Equal Earth, 4 azimuthal equal-area.
+ // edge is the distance inside the map's outline in pixels. Pixels up to two outside it are still worked out
+ // (at the nearest point on the outline) and then drawn clear, so the screen derivatives that the coastline
+ // and the hill shading rely on stay sound right up to the edge.
+ if(uProj==1){float r2=dot(s,s);if(r2>1.){float g=(1.-smoothstep(1.,1.06,sqrt(r2)))*.3;o=vec4(vec3(.45,.6,.8)*g,g);return;}q=vec3(s,sqrt(1.-r2));px/=max(q.z,.25);}
+ else if(uProj==4){float r=length(s);edge=(2.-r)*uK;if(edge<-2.){o=vec4(0.);return;}vec2 d=s*min(1.,2./max(r,1e-6));float r2=dot(d,d);q=vec3(d*sqrt(max(1.-r2*.25,0.)),1.-r2*.5);}
+ else{float lo=s.x,la=s.y;
+  if(uProj==0){edge=min(PI-abs(lo),PI/2.-abs(la))*uK;}
+  else if(uProj==2){float th=asin(clamp(s.y/SQ2,-1.,1.)),ct=max(cos(th),1e-5);
+   la=asin(clamp((2.*th+sin(2.*th))/PI,-1.,1.));lo=PI*s.x/(2.*SQ2*ct);
+   // the outline is the ellipse x*x/8+y*y/2=1; this is the distance to it, to first order
+   edge=(1.-s.x*s.x/8.-s.y*s.y/2.)/max(length(vec2(s.x/4.,s.y)),1e-4)*uK;}
+  else{float y=clamp(s.y,-EYMAX,EYMAX),th=y;for(int i=0;i<6;i++)th-=(eeY(th)-y)/eeD(th);
+   float ct=max(cos(th),1e-5),d=eeD(th);la=asin(clamp(sin(th)/EM,-1.,1.));lo=EM*s.x*d/ct;edge=min((PI-abs(lo))*ct/(EM*d),EYMAX-abs(s.y))*uK;}
+  // Equal Earth measures its edge sideways, which overstates the distance where the outline slants, so it gets more room.
+  if(edge<(uProj==3?-6.:-2.)){o=vec4(0.);return;}
+  lo=clamp(lo,-PI,PI);la=clamp(la,-PI/2.,PI/2.);
+  q=vec3(cos(la)*sin(lo),sin(la),cos(la)*cos(lo));}
+ p=uRot*q;}
  float h=height(p,px),c=h-uSea,e=elev(h);
  float t=tempF(p,e),m=moistF(p,px);
+ // The thumbnail of a colour layer: its colour over a grey card.
+ if(uMode==2){vec4 k=layerC(uSolo,p,px,e,t,m);o=vec4(mix(vec3(.55),k.rgb,k.a),1.);return;}
  float fw=max(fwidth(c),1e-6);
  // Slope for the hill shading. Screen derivatives are cheap but come in 2x2 pixel blocks, so a resting
  // map takes two more height samples per pixel for a clean slope.
@@ -76,14 +142,25 @@ void main(){
  float sh=dot(normalize(vec3(-g*.11,1.)),normalize(vec3(-.55,.6,.58)));
  float lat=asin(clamp(p.z,-1.,1.)),lon=atan(p.y,p.x);
  float grain=gn(vec3(gl_FragCoord.xy*.012,1.),3u)*.6+gn(vec3(gl_FragCoord.xy*.21,5.),4u)*.4;
- vec3 ink=vec3(.22,.16,.11),col;bool land=c>0.;
+ bool sat=uStyle==1;
+ vec3 ink=sat?vec3(.05,.06,.07):vec3(.22,.16,.11),col;bool land=c>0.;
  bool seaice=!land&&t<.07;
  vec3 paper=vec3(.925,.872,.745)*(1.+grain*.05);
- if(land){col=mix(paper,biome(t,m,e)*(1.+grain*.04),.62);col*=mix(1.,.5+.62*sh,.75);
+ float cloud=0.;
+ if(sat){
+   // Satellite style: biome-coloured land under hill shading, sea from shallow turquoise to deep blue.
+   if(land){col=biome(t,m,e,true)*(.42+.8*sh);}
+   else{col=mix(vec3(.10,.36,.50),vec3(.02,.09,.22),smoothstep(0.,.45,-e));col=mix(col,vec3(.22,.55,.6),(1.-smoothstep(0.,.06,-e))*.6);
+    if(seaice)col=mix(col,vec3(.9,.93,.96),.85);}}
+ else if(land){col=mix(paper,biome(t,m,e,false)*(1.+grain*.04),.62);col*=mix(1.,.5+.62*sh,.75);
    float rk=smoothstep(.5,.75,e);col=mix(col,col*(.86+.14*step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)*.25))),rk*.5);}
  else{col=mix(vec3(.80,.845,.80),vec3(.69,.775,.775),smoothstep(0.,.6,-e))*(1.+grain*.045);if(seaice)col=mix(col,vec3(.95,.95,.93),.8);
    // waterlines: a few fading ink lines parallel to the shore
    float d=-c/fw;float rp=(1.-smoothstep(0.,1.1,abs(d-4.5)))*.5+(1.-smoothstep(0.,1.1,abs(d-10.)))*.3+(1.-smoothstep(0.,1.1,abs(d-17.)))*.16;col=mix(col,ink*1.6,rp*.55);}
+ // colour layers go over the map's own colours and under the cloud, the overlays and the ink
+ if(uNC>0)col=paint(col,p,px,h,e,t,m,land?mix(1.,.5+.62*sh,.75):1.);
+ if(sat&&uCloud==1){float cd=fb(p*2.6+vec3(40.)+.6*vec3(gn(p*1.7,71u),gn(p*1.7+5.,72u),0.),6,.55,2.1,99u,2.6*px,1)*1.7*.5+.5;
+  cloud=smoothstep(.56,.82,cd)*.6;col=mix(col,vec3(1.),cloud);}
  // data overlays
  float a=uOvA;vec3 oc=col;bool has=false;
  if(uOv==1){oc=land?ramp(e,vec3(.42,.62,.36),vec3(.85,.80,.50),vec3(.62,.42,.28),vec3(1.)):mix(vec3(.62,.80,.90),vec3(.12,.24,.50),smoothstep(0.,.7,-e));has=true;}
@@ -95,8 +172,10 @@ void main(){
  if(has)col=mix(col,oc*(land?(.7+.35*sh):1.),a);
  if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3);}
  // coastline: one crisp ink line at any zoom, because it is the zero-crossing of the height function itself
- float coast=1.-smoothstep(.3,1.5,abs(c)/fw);col=mix(col,ink,coast*.92);
+ // In the satellite style it is a faint dark blue edge, and cloud hides it.
+ float coast=1.-smoothstep(.3,1.5,abs(c)/fw);col=sat?mix(col,vec3(.03,.10,.20),coast*.35*(1.-cloud)):mix(col,ink,coast*.92);
+ // The grid is dark ink on parchment and pale on the satellite picture, where dark lines vanish into the sea.
  if(uGrat==1){vec2 gg=vec2(lon,lat)/(PI/12.);vec2 gw=max(fwidth(gg),1e-5);
-  if(gw.x<.5){vec2 gl=abs(fract(gg+.5)-.5)/gw;float ln=1.-smoothstep(0.,1.2,min(gl.x,gl.y));col=mix(col,ink,ln*.22);}}
+  if(gw.x<.5){vec2 gl=abs(fract(gg+.5)-.5)/gw;float ln=1.-smoothstep(0.,1.2,min(gl.x,gl.y));col=mix(col,sat?vec3(.92,.96,1.):ink,ln*(sat?.3:.22));}}
  if(uProj==1){col*=.55+.45*smoothstep(0.,.5,q.z);}
- o=vec4(col,1.);}`;
+ float al=clamp(edge+.5,0.,1.);o=vec4(col*al,al);}`;
