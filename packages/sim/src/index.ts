@@ -100,8 +100,8 @@
 export * from './types';
 export { createHistory, runTo, runToAsync, setRenames, type RunOptions } from './engine';
 export {
-  claimsAt, entityOf, eventParts, eventText, eventsUpTo, hashEvents, hashHistory, hashView, historySize, nameOf, popAt, valueAt, viewAt,
-  viewTransferables,
+  claimsAt, entityOf, eventParts, eventText, eventsUpTo, familyOf, hashEvents, hashHistory, hashView, historySize, kinOf, nameOf, popAt, roleAt, titleAt,
+  traitWords, valueAt, viewAt, viewTransferables,
 } from './view';
 export { cellAngle, cellLonLat } from './fields';
 export { makeSound, driftSound, placeName, personName, peopleName } from './names';
