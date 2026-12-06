@@ -2,8 +2,14 @@ import { MAX_IMAGES, PackedImage, type PackedStack } from '@fantasim/core';
 import { FRAGMENT, VERTEX } from './shader';
 import { PROJECTIONS, type Frame, type Projection } from './view';
 
-export type Overlay = 'none' | 'height' | 'biome' | 'water';
-const OVERLAY_ID: Record<Overlay, number> = { none: 0, height: 1, biome: 2, water: 3 };
+/**
+ * The last three paint what `setCellData` was given, one colour for each cell: `territory` as tinted fills on the
+ * land with a line along each owner's edge, `cellsLand` as a wash on the land only, `cellsAll` on land and sea.
+ */
+export type Overlay = 'none' | 'height' | 'biome' | 'water' | 'territory' | 'cellsLand' | 'cellsAll';
+const OVERLAY_ID: Record<Overlay, number> = { none: 0, height: 1, biome: 2, water: 3, territory: 4, cellsLand: 5, cellsAll: 6 };
+/** Texture units: 0 the biome raster, 1 the thumbnail, 2 and up the layers' pictures, then the cell ids and the cell data. */
+const UNIT_IDS = 2 + MAX_IMAGES, UNIT_DATA = 3 + MAX_IMAGES;
 
 /** How the map is painted: the parchment atlas, or realistic colours as if seen from orbit. */
 export type MapStyle = 'atlas' | 'satellite';
@@ -30,9 +36,17 @@ export class MapRenderer {
   readonly canvas: HTMLCanvasElement;
   private gl: WebGL2RenderingContext;
   private prog: WebGLProgram;
+  private frag: WebGLShader;
+  /** The extension that lets the page ask whether the shader is built yet without waiting for it. */
+  private par: { COMPLETION_STATUS_KHR: number } | null;
+  private built = false;
+  private palette: Float32Array | null = null;
   private loc = new Map<string, WebGLUniformLocation | null>();
-  private thumbFbo: WebGLFramebuffer;
-  private cellTex: WebGLTexture;
+  private thumbFbo!: WebGLFramebuffer;
+  private cellTex!: WebGLTexture;
+  private idsTex!: WebGLTexture;
+  private dataTex!: WebGLTexture;
+  private dataSize = '';
   /** The layers' pictures, one texture for each place in `PackedStack.images`, and the key of what each holds. */
   private imgTex: WebGLTexture[] = [];
   private imgKey: string[] = [];
@@ -46,20 +60,47 @@ export class MapRenderer {
     const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: true, antialias: false });
     if (!gl) throw new Error('This browser does not offer WebGL2, which Fantasim needs to draw maps.');
     this.gl = gl;
+    // Asked for before compiling, so the driver may build the shader on another thread.
+    this.par = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
+    // Nothing here asks how the build went: that question waits for the build to end, and on some drivers the
+    // build takes many seconds. ready() asks it once the driver says the build is over.
     const compile = (type: number, src: string) => {
       const s = gl.createShader(type)!;
       gl.shaderSource(s, src);
       gl.compileShader(s);
-      if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('Shader failed to compile: ' + gl.getShaderInfoLog(s));
       return s;
     };
     const prog = gl.createProgram()!;
     gl.attachShader(prog, compile(gl.VERTEX_SHADER, VERTEX));
-    gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FRAGMENT));
+    this.frag = compile(gl.FRAGMENT_SHADER, FRAGMENT);
+    gl.attachShader(prog, this.frag);
     gl.linkProgram(prog);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error('Shader failed to link: ' + gl.getProgramInfoLog(prog));
-    gl.useProgram(prog);
     this.prog = prog;
+  }
+
+  /**
+   * True once the shader is built and the map can be drawn. Call it each frame until it is: with the parallel
+   * compile extension it never blocks, without it the first call waits for the build. Throws if the build failed.
+   * Until it is true nothing else on the renderer may be called, except setPalette.
+   */
+  ready(): boolean {
+    if (this.built) return true;
+    const gl = this.gl, prog = this.prog;
+    if (gl.isContextLost()) throw new Error('The graphics driver gave up while preparing the map.');
+    if (this.par && !gl.getProgramParameter(prog, this.par.COMPLETION_STATUS_KHR)) return false;
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      if (gl.isContextLost()) throw new Error('The graphics driver gave up while preparing the map.');
+      throw new Error('Shader failed to build: ' + (gl.getShaderInfoLog(this.frag) || '') + ' ' + (gl.getProgramInfoLog(prog) || ''));
+    }
+    this.setup();
+    this.built = true;
+    if (this.palette) gl.uniform3fv(this.u('uPal'), this.palette);
+    return true;
+  }
+
+  private setup() {
+    const gl = this.gl, prog = this.prog;
+    gl.useProgram(prog);
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
@@ -87,6 +128,8 @@ export class MapRenderer {
     gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, thumbTex, 0);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.uniform1i(this.u('uCell'), 0);
+    // Always 1. Loop bounds read from a uniform stay loops when Direct3D compiles the shader (see probe in shader.ts).
+    gl.uniform1i(this.u('uOne'), 1);
     // Units 2 and up hold the layers' pictures. They are blended between pixels and wrap round east to west.
     for (let k = 0; k < MAX_IMAGES; k++) {
       const t = tex(2 + k);
@@ -97,6 +140,13 @@ export class MapRenderer {
       this.imgKey.push('');
       gl.uniform1i(this.u('uImg' + k), 2 + k);
     }
+    // Which cell lies under each texel, and one texel of this year's data for each cell. Both are read texel by texel.
+    this.idsTex = tex(UNIT_IDS);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([0, 0, 0, 255]));
+    gl.uniform1i(this.u('uIds'), UNIT_IDS);
+    this.dataTex = tex(UNIT_DATA);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array(4));
+    gl.uniform1i(this.u('uData'), UNIT_DATA);
     gl.activeTexture(gl.TEXTURE0);
   }
 
@@ -176,7 +226,8 @@ export class MapRenderer {
   setPalette(colors: [number, number, number][]) {
     const pal = new Float32Array(16 * 3);
     colors.slice(0, 16).forEach((c, i) => pal.set([c[0] / 255, c[1] / 255, c[2] / 255], i * 3));
-    this.gl.uniform3fv(this.u('uPal'), pal);
+    this.palette = pal;
+    if (this.built) this.gl.uniform3fv(this.u('uPal'), pal);
   }
 
   /** The worker's cells painted on an equirectangular grid (RGBA, biome id in red). */
@@ -185,6 +236,30 @@ export class MapRenderer {
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.cellTex);
     gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+  }
+
+  /** Which cell lies under each texel of an equirectangular grid: RGBA, the cell's number in three bytes, low byte first. */
+  setCellIds(w: number, h: number, data: Uint8Array) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + UNIT_IDS);
+    gl.bindTexture(gl.TEXTURE_2D, this.idsTex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    gl.activeTexture(gl.TEXTURE0);
+  }
+
+  /**
+   * One RGBA texel for each cell, 256 cells to a row, for the `territory`, `cellsLand` and `cellsAll` overlays.
+   * Small enough to send again for every step of a scrub. Until it is set for the cells in hand, draw no such overlay.
+   */
+  setCellData(w: number, h: number, data: Uint8Array) {
+    const gl = this.gl;
+    gl.activeTexture(gl.TEXTURE0 + UNIT_DATA);
+    gl.bindTexture(gl.TEXTURE_2D, this.dataTex);
+    const size = `${w}x${h}`;
+    if (size === this.dataSize) gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, w, h, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, data);
+    this.dataSize = size;
+    gl.activeTexture(gl.TEXTURE0);
   }
 
   draw(F: Frame, opt: DrawOptions) {

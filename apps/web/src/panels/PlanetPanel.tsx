@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import {
-  CELL_COUNTS, KIND_LABELS, MAX_IMAGES, MAX_LAYERS, PRESET_NAMES, applyPreset, imageKindFor, insertLayer, moveLayer,
+  CELL_COUNTS, KIND_LABELS, MAX_IMAGES, MAX_LAYERS, MAX_SEA, PRESET_NAMES, applyPreset, imageKindFor, insertLayer, moveLayer,
   removeLayer, rerollSeed, type Body, type Layer, type SkyFacts,
 } from '@fantasim/core';
+import { HistorySection } from '../history/HistorySection';
 import { SkySection } from './SkySection';
 import { LAYER_KINDS, LayerCard } from './LayerCard';
-import { Section, Segmented, Slider, pct, signed } from './controls';
+import { NameInput, Section, Segmented, Slider, WholeNumberInput, pct, signed } from './controls';
 
 export function PlanetPanel(props: {
   body: Body;
@@ -58,13 +59,7 @@ export function PlanetPanel(props: {
         >
           <div className="row">
             <label htmlFor="planet-name">Name</label>
-            <input
-              id="planet-name"
-              type="text"
-              value={b.name}
-              onChange={(e) => set({ name: e.target.value }, 'name')}
-              onKeyDown={(e) => e.stopPropagation()}
-            />
+            <NameInput id="planet-name" value={b.name} fallback={KIND_LABELS[b.kind]} onChange={(name) => set({ name }, 'name')} />
           </div>
           {b.kind === 'plane' && (
             <p className="help">
@@ -90,15 +85,7 @@ export function PlanetPanel(props: {
           </div>
           <div className="row">
             <label htmlFor="seed">Seed</label>
-            <input
-              id="seed"
-              type="number"
-              min={0}
-              max={99999}
-              value={b.seed}
-              onChange={(e) => set({ seed: Math.max(0, Math.min(99999, Math.round(Number(e.target.value) || 0))) }, 'seed')}
-              onKeyDown={(e) => e.stopPropagation()}
-            />
+            <WholeNumberInput id="seed" value={b.seed} min={0} max={99999} onChange={(seed) => set({ seed }, 'seed')} />
             <button type="button" className="primary" onClick={props.onReroll} title="A new map from the same settings (R)">
               Reroll
             </button>
@@ -106,7 +93,7 @@ export function PlanetPanel(props: {
         </Section>
 
         <Section title="Land and sea">
-          <Slider label="Sea level" value={b.sea} min={0.2} max={0.8} step={0.005} format={pct} onChange={(v) => set({ sea: v }, 'sea')} />
+          <Slider label="Sea level" value={b.sea} min={0.2} max={0.8} step={0.005} format={pct} onChange={(v) => set({ sea: Math.min(v, MAX_SEA) }, 'sea')} />
           <Slider label="Relief" value={b.curve} min={0.6} max={2.5} step={0.01} hint="Higher keeps lowlands flat and peaks sharp" onChange={(v) => set({ curve: v }, 'curve')} />
         </Section>
 
@@ -114,6 +101,8 @@ export function PlanetPanel(props: {
           <Slider label="Temperature" value={b.temp} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ temp: v }, 'temp')} />
           <Slider label="Rainfall" value={b.wet} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ wet: v }, 'wet')} />
         </Section>
+
+        <HistorySection body={b} advanced={advanced} onChange={props.onChange} />
 
         {props.facts && (
           <SkySection body={b} parentName={props.parentName} facts={props.facts} onChange={props.onChange} onUniverse={props.onUniverse} />

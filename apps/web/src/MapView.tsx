@@ -1,19 +1,40 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   insertPoint, lonLatToXYZ, moveAnnotation, movePoint, visibleAnnotations, xyzToLonLat,
-  type Annotations, type LonLat, type PackedStack,
+  type Annotations, type LonLat, type PackedStack, type Vec3,
 } from '@fantasim/core';
 import {
   MapRenderer, makeFrame, panView, projectXYZ, unprojectXYZ, zoomView, type Frame, type MapStyle, type Overlay, type View,
 } from '@fantasim/render';
 import { BIOMES, nearestCell, type Terrain } from '@fantasim/terrain';
 import { EMPTY_SCENE, drawMarks, findAt, type Draft, type Scene, type Tool } from './marks/draw';
+import { rotatePoints, setPoints } from './marks/move';
+import type { YearView } from '@fantasim/sim';
+import { DATA_W, dataHeight } from './history/cellData';
+import { EMPTY_HISTORY_SCENE, drawHistory, historyAt, type HistoryScene } from './history/drawHistory';
 
 export interface HoverInfo {
   lon: number;
   lat: number;
   /** Null while the cells are still being built. */
-  cell: { biome: string; elev: number; temp: number; moist: number; river: boolean } | null;
+  cell: { index: number; biome: string; elev: number; temp: number; moist: number; river: boolean } | null;
+}
+
+/** The history's year on the map. */
+export interface MapHistory {
+  /** The world in the current year: its settlements, landmarks and routes are drawn in ink. */
+  view: YearView;
+  /** One RGBA texel for each cell for the overlay on show (see `cellData`), or null when the overlay is not one of the history's. */
+  cells: Uint8Array | null;
+  /** Draw the settlements and landmarks, and the routes between them. */
+  places: boolean;
+  routes: boolean;
+  /** The selected entity's id. */
+  selected: string | null;
+  /** A settlement or landmark was clicked. */
+  onOpenEntity: (id: string) => void;
+  /** An empty spot of the planet was clicked, on this cell. */
+  onCell: (cell: number) => void;
 }
 
 /** Your marks on the map and what the map may do with them. Positions are in degrees. */
@@ -39,6 +60,8 @@ export interface MapProps {
   packed: PackedStack;
   layerCount: number;
   terrain: Terrain | null;
+  /** Null when there is no history to show for these cells. */
+  history: MapHistory | null;
   view: View;
   onView: (v: View) => void;
   style: MapStyle;
@@ -73,6 +96,9 @@ function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: n
   const grow = Math.min(1 + Math.log2(Math.max(zoom, 1)) * 0.3, 2.4);
   const widths = [0.75 * grow, 1.25 * grow, 2 * grow];
   const jump = riverJump(F);
+  // On the disc map the far side is stretched round the rim, where rivers would smear into arcs: they stop short of it.
+  const disc = F.proj === 'azimuthal';
+  const far = (x: number, y: number, z: number) => disc && x * F.f[0] + y * F.f[1] + z * F.f[2] < -0.8;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = ink;
@@ -82,7 +108,7 @@ function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: n
     for (let r = 0; r < R.start.length - 1; r++) {
       let px = 0, py = 0, has = false;
       for (let i = R.start[r]; i < R.start[r + 1]; i++) {
-        const s = projectXYZ(F, R.xyz[i * 3], R.xyz[i * 3 + 1], R.xyz[i * 3 + 2]);
+        const s = far(R.xyz[i * 3], R.xyz[i * 3 + 1], R.xyz[i * 3 + 2]) ? null : projectXYZ(F, R.xyz[i * 3], R.xyz[i * 3 + 1], R.xyz[i * 3 + 2]);
         if (!s) {
           has = false;
           continue;
@@ -104,10 +130,18 @@ function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: n
   }
 }
 
-function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: string) {
+/** Screen places of the mesh's cells, kept between frames so a moving map does not make new lists sixty times a second. */
+let meshBuf: { n: number; sx: Float32Array; sy: Float32Array; ok: Uint8Array } | null = null;
+
+/**
+ * The cell mesh, edge by edge. Only edges on screen are drawn. `thin` above 1 draws the edges of one cell in every
+ * `thin`: a lighter picture for a frame that has to be quick. Gives back how many edges it drew.
+ */
+function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: string, thin = 1): number {
   const { tris, xyz, n } = T.mesh;
-  const sx = new Float32Array(n), sy = new Float32Array(n);
-  const ok = new Uint8Array(n);
+  if (!meshBuf || meshBuf.n !== n) meshBuf = { n, sx: new Float32Array(n), sy: new Float32Array(n), ok: new Uint8Array(n) };
+  const { sx, sy, ok } = meshBuf;
+  ok.fill(0);
   for (let i = 0; i < n; i++) {
     const s = projectXYZ(F, xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]);
     if (s && s[0] > -40 && s[0] < F.w + 40 && s[1] > -40 && s[1] < F.h + 40) {
@@ -120,21 +154,33 @@ function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: stri
   ctx.beginPath();
   ctx.lineWidth = 0.6;
   ctx.strokeStyle = ink;
+  let drawn = 0;
   for (let t = 0; t < tris.length; t += 3)
     for (let k = 0; k < 3; k++) {
       const a = tris[t + k], b = tris[t + ((k + 1) % 3)];
       if (a > b || !ok[a] || !ok[b]) continue; // each edge once
+      // Scattered evenly: the cells are numbered along a spiral, so every `thin`th one would draw as stripes.
+      if (thin > 1 && (Math.imul(a, 0x9e3779b1) >>> 16) % thin) continue;
       if (Math.abs(sx[a] - sx[b]) + Math.abs(sy[a] - sy[b]) > jump) continue;
       ctx.moveTo(sx[a], sy[a]);
       ctx.lineTo(sx[b], sy[b]);
+      drawn++;
     }
   ctx.stroke();
+  return drawn;
 }
+
+const LANDMARK_WORDS: Record<string, string> = {
+  peak: 'Mountain', volcano: 'Volcano', 'river-mouth': 'River mouth', sea: 'Sea', desert: 'Desert', forest: 'Forest',
+  battlefield: 'Battlefield', ruin: 'Ruin', 'holy-site': 'Holy site', wonder: 'Wonder',
+};
 
 type Press =
   | { mode: 'pan'; x: number; y: number; sx: number; sy: number; moved: boolean; onMark: boolean }
   | { mode: 'item'; id: string; dx: number; dy: number; sx: number; sy: number; moved: boolean; tag: string }
-  | { mode: 'corner'; id: string; index: number; sx: number; sy: number; moved: boolean; tag: string };
+  | { mode: 'corner'; id: string; index: number; sx: number; sy: number; moved: boolean; tag: string }
+  /** A whole path or zone: `from` is the place it was picked up by and `points` its corners at that moment. */
+  | { mode: 'shape'; id: string; from: Vec3; points: LonLat[]; sx: number; sy: number; moved: boolean; tag: string };
 let dragCount = 0;
 
 /** The map: a WebGL canvas for the terrain and a 2D canvas over it for rivers, the cell mesh and your marks. */
@@ -147,11 +193,16 @@ export function MapView(props: MapProps) {
   const dirty = useRef(true);
   dirty.current = true; // any new prop means a new frame
   const renderer = useRef<MapRenderer | null>(null);
+  const [preparing, setPreparing] = useState(true);
   const frame = useRef<Frame | null>(null);
   const lastTouch = useRef(0);
   const scene = useRef<Scene>(EMPTY_SCENE);
   /** Where the cursor is on the planet, in degrees. */
   const cursor = useRef<LonLat | null>(null);
+  /** The settlements and landmarks drawn last, and the one under the cursor. */
+  const places = useRef<HistoryScene>(EMPTY_HISTORY_SCENE);
+  const overPlace = useRef<string | null>(null);
+  const [tip, setTip] = useState<{ id: string; x: number; y: number } | null>(null);
 
   useEffect(() => {
     const el = wrap.current!, glc = glCanvas.current!, ink = inkCanvas.current!;
@@ -162,7 +213,6 @@ export function MapView(props: MapProps) {
       live.current.onError(err instanceof Error ? err.message : String(err));
       return;
     }
-    renderer.current = R;
     R.setPalette(BIOMES.map((b) => b.color));
     // A layer's colour picture loads a moment after it is set: draw again, and redo the thumbnails, when it arrives.
     R.onLoad = () => {
@@ -171,20 +221,48 @@ export function MapView(props: MapProps) {
       R.setStack(p.packed);
       p.onThumbs(Array.from({ length: p.layerCount }, (_, i) => R.thumbnail(i)));
     };
+    // The driver can drop the map's drawing context, most often while it builds the shader.
+    const lost = (e: Event) => {
+      e.preventDefault();
+      cancelAnimationFrame(raf);
+      renderer.current = null;
+      live.current.onError('The graphics driver stopped drawing the map. Reloading the page usually brings it back.');
+    };
+    glc.addEventListener('webglcontextlost', lost);
     const ctx = ink.getContext('2d')!;
     let raf = 0;
+    let built = false;
     let quality = 1;
     let wasMoving = false;
     let prev = 0;
     let fpsSum = 0, fpsN = 0, fpsAt = 0;
     let cellsShown: Terrain | null = null;
+    let dataShown: Uint8Array | null = null;
+    /** While the map moves, the cell mesh is thinned by this much to keep the frame rate. 1 is every edge. */
+    let meshThin = 1;
+    let lastDt = 0;
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
+      if (!built) {
+        // The shader is still being built. The page stays live meanwhile; the first picture follows when it is done.
+        try {
+          if (!R.ready()) return;
+        } catch (err) {
+          cancelAnimationFrame(raf);
+          live.current.onError(err instanceof Error ? err.message : String(err));
+          return;
+        }
+        built = true;
+        renderer.current = R;
+        setPreparing(false);
+        R.onLoad();
+      }
       const moving = now - lastTouch.current < 180;
       if (wasMoving && !moving) dirty.current = true; // settle: one sharp frame
       if (moving && wasMoving && prev) {
         const dt = now - prev;
+        lastDt = dt;
         fpsSum += dt;
         fpsN++;
         // Hold the frame rate while the map is being moved by drawing fewer pixels, then sharpen when it rests.
@@ -209,10 +287,19 @@ export function MapView(props: MapProps) {
       frame.current = F;
       if (p.terrain && p.terrain !== cellsShown) {
         R.setCells(p.terrain.raster.w, p.terrain.raster.h, p.terrain.raster.data);
+        R.setCellIds(p.terrain.raster.iw, p.terrain.raster.ih, p.terrain.raster.ids);
         cellsShown = p.terrain;
       }
+      // The year's colours for the cells: a small texture, sent again whenever the year or the overlay changes.
+      const cells = p.terrain && p.history ? p.history.cells : null;
+      if (cells && cells !== dataShown) {
+        R.setCellData(DATA_W, dataHeight(p.terrain!.mesh.n), cells);
+        dataShown = cells;
+      }
+      const cellOverlay = p.overlay === 'territory' || p.overlay === 'cellsLand' || p.overlay === 'cellsAll';
+      const overlay = cellOverlay && !cells ? 'none' : p.overlay;
       R.setStack(p.packed);
-      R.draw(F, { style: p.style, clouds: p.clouds, overlay: p.overlay, overlayAlpha: p.overlayAlpha, graticule: p.graticule, contours: p.contours, sharp: !moving });
+      R.draw(F, { style: p.style, clouds: p.clouds, overlay, overlayAlpha: p.overlayAlpha, graticule: p.graticule, contours: p.contours, sharp: !moving });
 
       if (ink.width !== Math.round(w * dpr) || ink.height !== Math.round(h * dpr)) {
         ink.width = Math.round(w * dpr);
@@ -222,8 +309,24 @@ export function MapView(props: MapProps) {
       ctx.clearRect(0, 0, w, h);
       if (p.terrain) {
         if (p.rivers) drawRivers(ctx, F, p.terrain, p.view.zoom, INKS[p.style].river);
-        if (p.mesh && !moving) drawMesh(ctx, F, p.terrain, INKS[p.style].mesh);
+        if (p.mesh) {
+          // The mesh stays on while the map moves. If drawing every edge would cost the frame rate, fewer are drawn
+          // until the map rests.
+          const t0 = performance.now();
+          const drawn = drawMesh(ctx, F, p.terrain, INKS[p.style].mesh, moving ? meshThin : 1);
+          const ms = performance.now() - t0;
+          // The browser may paint the lines after this returns, so a slow frame with many lines on it counts too,
+          // once drawing fewer pixels has not been enough. A few thousand lines are never what makes a frame slow.
+          if (!moving) meshThin = 1;
+          else if (ms > 6 || (drawn > 12000 && lastDt > 34 && quality <= 0.36)) meshThin = Math.min(8, meshThin * 2);
+          else if (ms * 2 < 4 && lastDt < 20 && meshThin > 1) meshThin /= 2;
+        }
       }
+      const hist = p.terrain ? p.history : null;
+      places.current =
+        hist && hist.places
+          ? drawHistory(ctx, F, hist.view, { zoom: p.view.zoom, style: p.style, selected: hist.selected, hover: overPlace.current, routes: hist.routes, names: true })
+          : EMPTY_HISTORY_SCENE;
       const m = p.marks;
       scene.current = drawMarks(ctx, F, {
         items: visibleAnnotations(m.data),
@@ -241,6 +344,7 @@ export function MapView(props: MapProps) {
     return () => {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      glc.removeEventListener('webglcontextlost', lost);
       renderer.current = null;
     };
   }, []);
@@ -304,6 +408,26 @@ export function MapView(props: MapProps) {
   const setCursor = (c: string) => {
     if (wrap.current && wrap.current.style.cursor !== c) wrap.current.style.cursor = c;
   };
+  /** The settlement or landmark under a point of the map. Like the marks, they are picked with the Select tool. */
+  const placeUnder = (x: number, y: number) => (props.history && props.marks.tool === 'select' ? historyAt(places.current, x, y) : null);
+  const setOver = (id: string | null, x = 0, y = 0) => {
+    if (id !== overPlace.current) {
+      overPlace.current = id;
+      dirty.current = true;
+    }
+    setTip((t) => (id === null ? null : t && t.id === id && Math.abs(t.x - x) < 3 && Math.abs(t.y - y) < 3 ? t : { id, x, y }));
+  };
+  const tipFacts = (() => {
+    const v = props.history?.view;
+    if (!tip || !v) return null;
+    const s = v.settlements.find((q) => q.id === tip.id);
+    if (s) {
+      const st = s.state ? v.states.find((q) => q.id === s.state) : null;
+      return { name: s.name, lines: [`${s.rank.charAt(0).toUpperCase()}${s.rank.slice(1)}${s.capital ? ', a capital' : ''} · ${s.pop.toLocaleString('en')} people`, st ? st.name.charAt(0).toUpperCase() + st.name.slice(1) : 'No state'] };
+    }
+    const l = v.landmarks.find((q) => q.id === tip.id);
+    return l ? { name: l.name.charAt(0).toUpperCase() + l.name.slice(1), lines: [LANDMARK_WORDS[l.kind] ?? 'Landmark'] } : null;
+  })();
 
   return (
     <div
@@ -337,6 +461,10 @@ export function MapView(props: MapProps) {
           if (item && (item.kind === 'marker' || item.kind === 'label')) {
             const s = screenOf(F, [item.lon, item.lat]);
             if (s) press.current = { mode: 'item', id: item.id, dx: s[0] - x, dy: s[1] - y, sx: x, sy: y, moved: false, tag };
+          } else if (item) {
+            // A path or zone is picked up by the place under the cursor and turned over the planet as one piece.
+            const from = unprojectXYZ(F, x, y);
+            if (from) press.current = { mode: 'shape', id: item.id, from, points: item.points, sx: x, sy: y, moved: false, tag };
           }
         }
       }}
@@ -347,12 +475,20 @@ export function MapView(props: MapProps) {
         const pr = press.current;
         if (pr) {
           if (!pr.moved && Math.hypot(x - pr.sx, y - pr.sy) > 3) pr.moved = true;
+          if (pr.moved) setOver(null);
           if (pr.mode === 'pan') {
             const dx = e.clientX - pr.x, dy = e.clientY - pr.y;
             pr.x = e.clientX;
             pr.y = e.clientY;
             touch();
             setView(panView(viewNow.current, F, dx, dy));
+          } else if (pr.mode === 'shape') {
+            if (!pr.moved) return;
+            const to = unprojectXYZ(F, x, y);
+            if (!to) return;
+            setCursor('grabbing');
+            // Always from where the shape was when it was picked up, so small errors do not add up along the drag.
+            setMarks(setPoints(marksNow.current, pr.id, rotatePoints(pr.points, pr.from, to)), pr.tag);
           } else if (pr.moved) {
             // A marker keeps the spot it was picked up by under the cursor; a corner goes to the cursor.
             const at = pr.mode === 'item' ? placeAt(F, x + pr.dx, y + pr.dy) : placeAt(F, x, y);
@@ -371,7 +507,9 @@ export function MapView(props: MapProps) {
         if (tool !== 'select') setCursor(p ? 'crosshair' : '');
         else {
           const found = p ? markAt(x, y) : null;
-          setCursor(!found ? '' : found.what === 'item' ? 'pointer' : 'move');
+          const place = p && !found ? placeUnder(x, y) : null;
+          setOver(place, x, y);
+          setCursor(place ? 'pointer' : !found ? '' : found.what === 'item' ? 'pointer' : 'move');
         }
         if (!p) return props.onHover(null);
         const T = props.terrain;
@@ -380,6 +518,7 @@ export function MapView(props: MapProps) {
           const c = nearestCell(T.mesh, p[0], p[1], p[2], Math.min(hoverCell.current, T.mesh.n - 1));
           hoverCell.current = c;
           cell = {
+            index: c,
             biome: BIOMES[T.biome[c]].name,
             elev: T.elev[c],
             temp: T.temp[c],
@@ -399,6 +538,12 @@ export function MapView(props: MapProps) {
         const [x, y] = local(e);
         if (m.tool === 'select') {
           if (!pr.onMark && m.selected) m.onSelect(null);
+          const hist = props.history, T = props.terrain;
+          if (pr.onMark || !hist || !T) return;
+          const place = placeUnder(x, y);
+          if (place) return hist.onOpenEntity(place);
+          const p = unprojectXYZ(F, x, y);
+          if (p) hist.onCell(nearestCell(T.mesh, p[0], p[1], p[2], Math.min(hoverCell.current, T.mesh.n - 1)));
           return;
         }
         const at = placeAt(F, x, y);
@@ -417,6 +562,7 @@ export function MapView(props: MapProps) {
       onPointerLeave={() => {
         cursor.current = null;
         if (props.marks.draft) dirty.current = true;
+        setOver(null);
         props.onHover(null);
       }}
       onWheel={(e) => {
@@ -454,6 +600,15 @@ export function MapView(props: MapProps) {
     >
       <canvas ref={glCanvas} className="map-gl" />
       <canvas ref={inkCanvas} className="map-ink" />
+      {tip && tipFacts && (
+        <div className="place-tip" style={{ left: Math.min(tip.x + 16, (wrap.current?.clientWidth ?? 9999) - 250), top: tip.y + 22 }}>
+          <b>{tipFacts.name}</b>
+          {tipFacts.lines.map((l) => (
+            <span key={l}>{l}</span>
+          ))}
+        </div>
+      )}
+      {preparing && <div className="map-wait" role="status">Preparing the map…</div>}
     </div>
   );
 }

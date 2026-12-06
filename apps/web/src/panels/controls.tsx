@@ -1,4 +1,5 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { cleanName, clipName } from '@fantasim/core';
 
 export function Slider(props: {
   label: string;
@@ -64,12 +65,97 @@ export function NumberField(props: {
           if (e.target.value.trim() !== '' && Number.isFinite(v)) props.onChange(Math.min(props.max, Math.max(props.min, v)));
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur();
-          e.stopPropagation();
+          if (e.key === 'Escape' || e.key === 'Enter') {
+            e.currentTarget.blur();
+            e.stopPropagation();
+          }
         }}
       />
       <output htmlFor={id}>{props.unit}</output>
     </div>
+  );
+}
+
+/**
+ * A name you type. It follows the typing as it is (so a space can be typed), within the length limit;
+ * on leaving the field it is trimmed, and a blank name becomes `fallback`. Enter and Esc leave the field.
+ */
+export function NameInput(props: {
+  id?: string;
+  value: string;
+  fallback: string;
+  label?: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <input
+      id={props.id}
+      type="text"
+      value={props.value}
+      aria-label={props.label}
+      onChange={(e) => props.onChange(clipName(e.target.value))}
+      onBlur={() => {
+        const clean = cleanName(props.value, props.fallback);
+        if (clean !== props.value) props.onChange(clean);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' || e.key === 'Enter') {
+          e.currentTarget.blur();
+          e.stopPropagation();
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * A whole number you type, such as a seed. The text is your own while you type, so the field can be empty;
+ * the number is taken when you leave the field or press Enter, and an empty field goes back to what it was.
+ * The arrow keys and the field's own arrows step the number at once.
+ */
+export function WholeNumberInput(props: { id?: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const commit = (raw: string) => {
+    const v = Number(raw);
+    if (raw.trim() === '' || !Number.isFinite(v)) return;
+    const clean = Math.max(props.min, Math.min(props.max, Math.round(v)));
+    if (clean !== props.value) props.onChange(clean);
+  };
+  return (
+    <input
+      id={props.id}
+      type="number"
+      min={props.min}
+      max={props.max}
+      step={1}
+      value={text ?? String(props.value)}
+      onChange={(e) => {
+        // Typing has an input type; a step with the arrows has none, and there is no half-typed text to wait for.
+        const typed = !!(e.nativeEvent as InputEvent).inputType;
+        if (typed) setText(e.target.value);
+        else {
+          setText(null);
+          commit(e.target.value);
+        }
+      }}
+      onBlur={() => {
+        if (text !== null) commit(text);
+        setText(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          if (text !== null) commit(text);
+          setText(null);
+          e.stopPropagation();
+        } else if (e.key === 'Escape') {
+          // Esc gives up what was typed and leaves the field.
+          setText(null);
+          const el = e.currentTarget;
+          setTimeout(() => el.blur());
+          e.stopPropagation();
+        }
+      }}
+    />
   );
 }
 
@@ -173,3 +259,57 @@ export function Segmented<T extends string>(props: {
 export const deg = (v: number) => Math.round(v) + '°';
 export const pct = (v: number) => Math.round(v * 100) + '%';
 export const signed = (v: number) => (v > 0 ? '+' : '') + Math.round(v * 100);
+
+/**
+ * A button that opens a small list of tick boxes under it. A click anywhere else, or Esc, closes the list.
+ * It keeps a row of rarely changed switches down to one control.
+ */
+export function TickMenu(props: {
+  label: string;
+  title: string;
+  items: { key: string; label: string; title: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    // Caught before the app's own keys, so Esc closes only the list.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+  const on = props.items.filter((i) => i.checked && !i.disabled).length;
+  return (
+    <div className="tickmenu" ref={box}>
+      <button ref={button} type="button" aria-haspopup="true" aria-expanded={open} aria-controls={open ? id : undefined} title={props.title} onClick={() => setOpen(!open)}>
+        {props.label}
+        <span className="tickmenu-count" aria-label={`${on} shown`}>{on}</span>
+        <span className="caret" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="tickmenu-list" id={id} role="group" aria-label={props.title}>
+          {props.items.map((i) => (
+            <label key={i.key} title={i.title} className={i.disabled ? 'off' : ''}>
+              <input type="checkbox" checked={i.checked} disabled={i.disabled} onChange={(e) => i.onChange(e.target.checked)} />
+              {i.label}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

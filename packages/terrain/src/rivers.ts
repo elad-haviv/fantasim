@@ -67,7 +67,14 @@ export interface Drainage {
   rivers: Rivers;
 }
 
-export function buildRivers(mesh: SphereMesh, elev: Float32Array, moist: Float32Array, temp: Float32Array): Drainage {
+/**
+ * `shore`, when given, says where the coast lies between a land cell and the sea cell it drains to: 0 at the land
+ * cell's centre, 1 at the sea cell's. Without it a river's mouth is put half way.
+ */
+export function buildRivers(
+  mesh: SphereMesh, elev: Float32Array, moist: Float32Array, temp: Float32Array,
+  shore?: (land: number, sea: number) => number,
+): Drainage {
   const { n, nbOff, nb, xyz } = mesh;
   const down = new Int32Array(n).fill(-1);
   const seen = new Uint8Array(n);
@@ -136,7 +143,7 @@ export function buildRivers(mesh: SphereMesh, elev: Float32Array, moist: Float32
       c = d;
     }
     if (path.length < 2 && mouth < 0) continue;
-    // Raw points: cell centres, ending halfway to the sea cell so the mouth sits on the coast.
+    // Raw points: cell centres, ending on the way to the sea cell, where the coast is, so the mouth sits on it.
     const raw: number[] = [];
     const rf: number[] = [];
     for (const p of path) {
@@ -145,7 +152,12 @@ export function buildRivers(mesh: SphereMesh, elev: Float32Array, moist: Float32
     }
     if (mouth >= 0) {
       const l = path[path.length - 1];
-      raw.push((xyz[l * 3] + xyz[mouth * 3]) / 2, (xyz[l * 3 + 1] + xyz[mouth * 3 + 1]) / 2, (xyz[l * 3 + 2] + xyz[mouth * 3 + 2]) / 2);
+      const t = shore ? Math.min(1, Math.max(0, shore(l, mouth))) : 0.5;
+      raw.push(
+        xyz[l * 3] + (xyz[mouth * 3] - xyz[l * 3]) * t,
+        xyz[l * 3 + 1] + (xyz[mouth * 3 + 1] - xyz[l * 3 + 1]) * t,
+        xyz[l * 3 + 2] + (xyz[mouth * 3 + 2] - xyz[l * 3 + 2]) * t,
+      );
       rf.push(flux[l]);
     }
     const count = rf.length;

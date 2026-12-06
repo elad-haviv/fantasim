@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BLEND_HELP, BLEND_LABELS, BLEND_MODES, COLOUR_BLENDS, COLOUR_BLEND_LABELS, COLOUR_SOURCES, COLOUR_SOURCE_LABELS,
-  MASKS, MASK_LABELS, NOISE_LABELS, NOISE_TYPES, REACHES, REACH_LABELS, ROLES, ROLE_LABELS, imageKindFor, makeLayer,
+  MASKS, MASK_LABELS, NOISE_LABELS, NOISE_TYPES, REACHES, REACH_LABELS, ROLES, ROLE_LABELS, cleanName, imageKindFor, makeLayer,
   type Layer, type LayerImage, type NoiseType,
 } from '@fantasim/core';
+import { SIZE_MAX, SIZE_MIN, SIZE_STEP, scaleOfSize, sizeOfScale, sizeText } from './featureSize';
 import { imageLimitText, imageSizeText, loadLayerImage } from '../images';
 import { Check, Colours, Select, Slider, deg, pct } from './controls';
 
@@ -155,6 +156,19 @@ export function LayerCard(props: {
   const { layer: l, index: i, stack, advanced } = props;
   const canvas = useRef<HTMLCanvasElement>(null);
   const [naming, setNaming] = useState(false);
+  const nameButton = useRef<HTMLButtonElement>(null);
+  /** How the rename in hand ends: Esc gives it up, and a rename ended from the keyboard puts the focus back on the title. */
+  const rename = useRef({ cancelled: false, refocus: false });
+  useEffect(() => {
+    if (!naming && rename.current.refocus) {
+      rename.current.refocus = false;
+      nameButton.current?.focus();
+    }
+  }, [naming]);
+  const startNaming = () => {
+    rename.current = { cancelled: false, refocus: false };
+    setNaming(true);
+  };
   useEffect(() => {
     const c = canvas.current;
     if (c && props.thumb) c.getContext('2d')!.putImageData(props.thumb, 0, 0);
@@ -195,18 +209,36 @@ export function LayerCard(props: {
               className="name-input"
               defaultValue={l.name}
               aria-label="Layer name"
+              title="Enter keeps the new name, Esc keeps the old one"
+              onFocus={(e) => e.target.select()}
               onBlur={(e) => {
                 setNaming(false);
-                const v = e.target.value.trim();
-                if (v && v !== l.name) set({ name: v }, 'name');
+                if (rename.current.cancelled) return;
+                // A blank name is not kept: the layer goes on being called what it was.
+                const v = cleanName(e.target.value, l.name);
+                if (v !== l.name) set({ name: v }, 'name');
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur();
+                if (e.key !== 'Enter' && e.key !== 'Escape') return;
+                rename.current = { cancelled: e.key === 'Escape', refocus: true };
+                (e.target as HTMLInputElement).blur();
                 e.stopPropagation();
               }}
             />
           ) : (
-            <button type="button" className="name" onClick={props.onToggle} onDoubleClick={() => setNaming(true)} title="Click for settings, double-click to rename">
+            <button
+              ref={nameButton}
+              type="button"
+              className="name"
+              onClick={props.onToggle}
+              onDoubleClick={startNaming}
+              onKeyDown={(e) => {
+                if (e.key !== 'F2') return;
+                e.preventDefault();
+                startNaming();
+              }}
+              title="Click for settings. Double-click, or press F2, to rename"
+            >
               {l.name}
             </button>
           )}
@@ -299,7 +331,16 @@ export function LayerCard(props: {
           {picture && <PictureField kind={picture} image={l.image} room={props.pictureRoom} onChange={(image) => set({ image }, 'image')} />}
           {noisy && (
             <>
-              <Slider label="Feature size" value={l.scale} min={0.3} max={16} step={0.05} hint="Higher means smaller features" onChange={(v) => set({ scale: v }, 'scale')} />
+              <Slider
+                label="Feature size"
+                value={sizeOfScale(l.scale)}
+                min={SIZE_MIN}
+                max={SIZE_MAX}
+                step={SIZE_STEP}
+                format={() => sizeText(l.scale)}
+                hint="How big the shapes of the pattern are. Further right is bigger; 1 is about as wide as the planet’s radius."
+                onChange={(v) => set({ scale: scaleOfSize(v) }, 'scale')}
+              />
               <Slider label="Warp" value={l.warp} min={0} max={2} step={0.02} hint="Bends this layer’s own pattern, which breaks up round blobs" onChange={(v) => set({ warp: v }, 'warp')} />
             </>
           )}
@@ -386,6 +427,9 @@ export function LayerCard(props: {
                 Reroll layer
               </button>
             )}
+            <button type="button" onClick={startNaming} title="Give this layer another name (F2 on its name)">
+              Rename
+            </button>
             <button type="button" disabled={i === 0} onClick={() => props.onMove(-1)} title="Move up: apply earlier" aria-label="Move layer up">
               ↑
             </button>

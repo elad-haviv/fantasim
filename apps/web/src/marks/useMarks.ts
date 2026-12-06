@@ -18,13 +18,18 @@ import { TOOLS } from './ToolStrip';
 export const MARK_KEYS: [string, string][] = [
   ['V  M  P  Z  L', 'Map tools: Select, Marker, Path, Zone, Label'],
   ['Click', 'With a tool: place a marker or label, or add a point. With Select: pick a mark'],
-  ['Drag a mark', 'Move a marker, a label or one point of a path or zone'],
+  ['Drag a mark', 'Move a marker, a label, a whole path or zone, or one of its points'],
   ['Enter', 'Finish the path or zone being drawn; place a marker or label at the middle of the map'],
   ['Backspace', 'Take back the last point while drawing'],
   ['Delete', 'Delete the selected mark, or its chosen point'],
 ];
 
 const RAD = Math.PI / 180;
+/** The corners of a path or zone, or null for anything else. */
+const pointsOf = (a: Annotations, id: string): LonLat[] | null => {
+  const item = findAnnotation(a, id);
+  return item && (item.kind === 'path' || item.kind === 'zone') ? item.points : null;
+};
 
 export function useMarks(opts: {
   body: Body;
@@ -37,21 +42,37 @@ export function useMarks(opts: {
   const data = annotationsOf(body);
   const [tool, setToolState] = useState<Tool>('select');
   // What is selected, drawn and aimed at belongs to one body's map: on another body it simply does not apply.
-  const [sel, setSel] = useState<{ body: string; id: string; vertex: number | null } | null>(null);
+  // `pts` is the list of corners the chosen corner was counted in. Undo and redo put another list in its place, and
+  // the corner with that number may then be a different one, so the choice only holds while the list is the same.
+  const [sel, setSel] = useState<{ body: string; id: string; vertex: number | null; pts: LonLat[] | null } | null>(null);
   const [draftState, setDraft] = useState<{ body: string; draft: Draft } | null>(null);
   const [groupState, setGroupState] = useState<{ body: string; group: string }>({ body: body.id, group: DEFAULT_GROUP });
 
   const selected = sel && sel.body === body.id ? findAnnotation(data, sel.id) : null;
-  const vertex = selected && sel && (selected.kind === 'path' || selected.kind === 'zone') && sel.vertex !== null && sel.vertex < selected.points.length ? sel.vertex : null;
+  const vertex = selected && sel && (selected.kind === 'path' || selected.kind === 'zone') && sel.vertex !== null && sel.pts === selected.points && sel.vertex < selected.points.length ? sel.vertex : null;
+  // The marks as of the newest change made here, which can be ahead of the last render within one pointer event.
+  const dataNow = useRef(data);
+  dataNow.current = data;
   const draft = draftState && draftState.body === body.id && draftState.draft.kind === tool ? draftState.draft : null;
   const group = groupState.body === body.id && data.groups.some((g) => g.id === groupState.group) ? groupState.group : DEFAULT_GROUP;
 
-  const change = useCallback((a: Annotations, tag?: string, held?: boolean) => changeBody(withAnnotations(body, a), tag, held), [body, changeBody]);
+  const change = useCallback(
+    (a: Annotations, tag?: string, held?: boolean) => {
+      dataNow.current = a;
+      // A change made here (a corner dragged, the shape moved, a setting) keeps the chosen corner chosen.
+      setSel((s) => (s && s.body === body.id && s.vertex !== null ? { ...s, pts: pointsOf(a, s.id) } : s));
+      changeBody(withAnnotations(body, a), tag, held);
+    },
+    [body, changeBody],
+  );
   /** A change made by dragging on the map: one undo step for the whole drag. */
   const drag = useCallback((a: Annotations, tag: string) => change(a, tag, true), [change]);
-  const select = useCallback((id: string | null, v: number | null = null) => setSel(id ? { body: body.id, id, vertex: v } : null), [body.id]);
+  const select = useCallback(
+    (id: string | null, v: number | null = null) => setSel(id ? { body: body.id, id, vertex: v, pts: v === null ? null : pointsOf(dataNow.current, id) } : null),
+    [body.id],
+  );
   const deselect = useCallback(() => setSel(null), []);
-  const setVertex = useCallback((v: number | null) => setSel((s) => (s ? { ...s, vertex: v } : s)), []);
+  const setVertex = useCallback((v: number | null) => setSel((s) => (s ? { ...s, vertex: v, pts: v === null ? null : pointsOf(dataNow.current, s.id) } : s)), []);
   const setGroup = useCallback((g: string) => setGroupState({ body: body.id, group: g }), [body.id]);
   const setTool = useCallback((t: Tool) => {
     setToolState(t);
@@ -70,7 +91,7 @@ export function useMarks(opts: {
       change(added.annotations);
       setToolState('select');
       setDraft(null);
-      setSel({ body: body.id, id: added.id, vertex: null });
+      setSel({ body: body.id, id: added.id, vertex: null, pts: null });
     },
     [data, group, change, say, body.id],
   );
@@ -137,7 +158,7 @@ export function useMarks(opts: {
       if (shown !== data) change(shown);
       setToolState('select');
       setDraft(null);
-      setSel({ body: body.id, id: item.id, vertex: null });
+      setSel({ body: body.id, id: item.id, vertex: null, pts: null });
       flyTo(annotationCentre(item));
     },
     [data, change, body.id, flyTo],

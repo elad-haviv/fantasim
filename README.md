@@ -21,8 +21,9 @@ Node 20 or newer. The app needs a browser with WebGL2.
 
 | Package | What it does |
 | --- | --- |
-| `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), the universe tree, the sky and calendar, your marks on the map, presets. |
+| `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), the universe tree, the sky and calendar, your marks on the map, the history settings, presets. |
 | `packages/terrain` | The noise stack on the CPU, the spherical cell mesh, climate, biomes, rivers. Runs in Node and in a worker. |
+| `packages/sim` | The history simulator: peoples, settlements, cultures, faiths, states, rulers, wars and landmarks over the years, as one chronicle and a view of any year. Runs in Node and in a worker. |
 | `packages/render` | The WebGL2 map shader and renderer, and the projection maths. |
 | `apps/web` | The React app: map, map tools and map layers, universe browser, breadcrumbs, planet settings, the layer stack, overlays, save and load. |
 
@@ -66,8 +67,105 @@ loaded and kept inside the world file as data URLs: a height image as raw 8-bit 
 most 2048 by 1024. A body can use four different pictures at once and twelve layers.
 
 The height is worked out twice, in `packages/render/src/shader.ts` and in `packages/terrain/src/noise.ts`, and the two
-must be changed together. `packages/terrain/test/golden-terrain-1.json` holds heights from before the wider toolkit;
-the tests check that old stacks still give exactly those.
+must be changed together. `packages/terrain/test/golden-terrain-2.json` holds heights of every preset as generator
+`terrain-2` makes them, and the tests check the CPU still gives exactly those. A change that moves them needs a new
+`GENERATOR_VERSION` and a new golden file under that name.
+
+## How history is simulated
+
+`packages/sim` turns a built planet and a handful of settings into a history you can scrub: a chronicle of dated
+events, and the state of the world in any year. It is the engine only; the app's time bar, overlays and chronicle are
+built on it.
+
+**In the app.** History runs when you ask for it (Run history, in the time bar or the Planet panel), in a worker of its
+own (`apps/web/src/history/`). The time bar along the bottom scrubs, plays and steps through the years run so far, and
+the map follows: settlements, capitals, landmarks and routes in ink, and overlays for states, cultures, faiths,
+population, wild life and resources. The overlays are painted by the map shader from two textures: which cell lies
+under each texel of the map (built once with the terrain), and one colour for each cell for the year on show, which is
+all that is sent again as the year changes. Only the settings are saved; a changed land or changed settings mark the
+history as out of date until it is run again.
+
+**Inputs.** The settings live in the world file, per body, as `Body.sim` (read with `simOf`, cleaned by `cleanSim` in
+`packages/core/src/simulation.ts`): the history's own seed, the start year, how far to run, how many starting peoples
+and optionally who they are (a name, a starting place, and three numbers: how fast they grow, the climate they like,
+how well they sail), switches for whole mechanics (wars, faiths, disasters, trade, culture drift, breakaways), and
+your own edits. The file records `simulator: "history-1"` next to the generator version; `simulatorChanged` says when
+a file was made by another version.
+
+**One tick is one year.** Running a decade or a century is many ticks. Each year:
+
+1. Every settlement grows or shrinks towards what its land can feed. That depends on the farmland round it, rivers
+   and coast, how well the climate suits its people, roads, good and bad decades, and how far the world's crafts have
+   come (slow at first, quicker after a few centuries). A crowded settlement sends settlers to the best free site
+   within a few cells, or across the sea if its people sail; inside its realm's borders the new town belongs to the
+   realm, beyond them it may go its own way. A village that stays tiny is abandoned, and a later one may be built on
+   its ruins.
+2. Faith and culture pass between neighbours. A faith arises in a town, spreads to towns that have none (and, slowly,
+   to those that have another), and follows a realm's capital. A town takes its capital's culture over generations.
+3. A free town of a thousand people raises a ruler and becomes a state; smaller free towns drift into a neighbouring
+   realm. Every state has one ruler with one or two traits (ambitious, cautious, pious, cruel, just, cunning, brave,
+   weak) that tilt what the state does. Rulers die and are followed, sometimes with a passed-over heir breaking away,
+   and now and then are thrown out in a coup. States rise in rank with their size (chiefdom, principality, kingdom,
+   empire, in each culture's own words).
+4. States go to war with neighbours they think they can beat. Each year of a war the stronger side takes border
+   towns; a state that loses its last towns is conquered. Big realms are weaker than their numbers (they are spread
+   thin), lose far provinces, see conquered peoples revolt, and may fall apart into successor states. Two small
+   realms of one culture and faith may unite.
+5. Disasters: famine round a town, plague that travels along roads, and eruptions of the planet's volcanoes.
+6. Every tenth year the map of who holds which cell is redrawn (each settlement holds the land it can reach before a
+   neighbour does), roads open between neighbouring towns, a culture spread too far from its hearth may split, a
+   wide faith may suffer a schism, and a very great city may raise a wonder.
+
+Landmarks come from both the land (the highest peak, the greatest river mouth, volcanoes, the widest desert and
+forest, the named seas) and the history (battlefields, ruins, holy sites, wonders). The chronicle marks firsts: the
+first town, city, state, war, empire, schism and so on.
+
+**Keyed randomness.** No draw comes from a running sequence. Each is a hash of the seed and what the draw is about
+(the entity's id, the year, the question), so the same inputs give the same history byte for byte, running to 600 at
+once equals running to 300 and then to 600, and an edit in one place leaves far-off places alone until its effects
+really reach them.
+
+**Identity.** Ids come from where and when a thing began, not from the order it was made in: a settlement is
+`s:<cell>:<year>`, a state `st:<founding capital's cell>:<year>`, a ruler `r:<state>:<year>`, and so on. A rename, a
+conquest, a change of rank or a moved capital keeps the id. A breakaway or a daughter culture is new and names its
+parent; in a conquest or a union the larger state lives on and the other ends, naming its heir; a collapsed state
+ends and its successors are new; a town abandoned and later resettled is a new town that names the ruin it stands on.
+The table is in `packages/sim/src/index.ts`.
+
+**Edits.** `Body.sim.authored` holds pins and locks. A pin is hard: "a settlement stands here from year N" or "this
+state is not conquered before year N". The engine makes it true, and when it cannot (the site is under the sea), the
+run goes on and `history.pins` reports the pin as broken with the reason. A lock fixes a fact: a rename, which reaches
+every sentence because the chronicle writes names as ids, or a note of your own in the chronicle. After an edit the
+history is made again from the start (a rename needs no rerun).
+
+**Output.** A `History` is plain data: the event log (year, kind, the ids involved, place, a sentence, an importance
+from 0 to 100), a record for every settlement, state, culture, faith, ruler, war and landmark with compact timelines
+(who held a town when, its people every five years), and the claims map as a full copy every hundred years with the
+changes in between. `viewAt(history, year)` puts one year together from those: lists for the map and the panels, and
+typed arrays per cell (state, culture, faith, people, wild life) for the overlays. Farmland, timber, ore and fishing
+do not change with time and sit in `history.fields`.
+
+```ts
+import { cleanSim, simOf } from '@fantasim/core';
+import { buildTerrain } from '@fantasim/terrain';
+import { createHistory, runTo, viewAt, eventText } from '@fantasim/sim';
+
+const terrain = buildTerrain(body);
+const history = createHistory(terrain, cleanSim(simOf(body), body.seed));
+runTo(history, terrain, 500, { chunk: 25, onProgress: (h) => console.log(h.year) });
+runTo(history, terrain, 800);                      // later: carries on, redoes nothing
+const view = viewAt(history, 340);                 // a few milliseconds
+view.settlements;                                  // name, place, people, culture, faith, state
+view.cells.state;                                  // Uint16Array, one entry per cell, for a texture
+history.events.slice(0, view.eventCount).map((e) => eventText(history, e));
+```
+
+Measured in Node on a 40,000-cell Continents planet with four peoples: 2,000 years in about 1.1 seconds, a year's
+view in under 2 ms on average, and about 10 MB kept (claims 1.7 MB, populations 1 MB, the chronicle about 6 MB).
+
+Not in this engine yet: named people beyond rulers, family trees, discoveries, languages (names come from a simple
+sound per culture in `names.ts`, made to be replaced), soft pins, baking an era, and reruns that start from the year
+of the edit instead of from the start.
 
 ## The universe
 
@@ -107,8 +205,9 @@ drawn on the 2D canvas over the map in every projection (`apps/web/src/marks/dra
 ## Not in this milestone
 
 Star-system and galaxy maps, flat and disc worlds for planes, curved and angled labels, marks linked to entries or
-shown only in some years, the sky seen from the ground, paint layers, gradients along a drawn path, lakes, history,
-the encyclopaedia and settlements all come later. See the design document for the plan.
+shown only in some years, the sky seen from the ground, paint layers, gradients along a drawn path, lakes, the
+history on screen (the engine is in `packages/sim`; the time bar, overlays and chronicle come next) and the
+encyclopaedia all come later. See the design document for the plan.
 
 ## Deploying
 

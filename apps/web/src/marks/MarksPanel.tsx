@@ -64,10 +64,14 @@ export function MarksPanel(props: {
                         onFocus={(e) => e.target.select()}
                         onBlur={(e) => {
                           setNaming(null);
+                          // Esc gives the rename up.
+                          if (e.target.dataset.cancelled) return;
                           props.onChange(renameGroup(marks, g.id, e.target.value));
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter' || e.key === 'Escape') (e.target as HTMLInputElement).blur();
+                          if (e.key !== 'Enter' && e.key !== 'Escape') return;
+                          if (e.key === 'Escape') e.currentTarget.dataset.cancelled = '1';
+                          e.currentTarget.blur();
                           e.stopPropagation();
                         }}
                       />

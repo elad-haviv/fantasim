@@ -23,6 +23,10 @@ export interface Preset {
 
 const L = makeLayer;
 
+// The billow layers carry a negative offset: billow was re-centred in generator terrain-2 (on its own it used to
+// sink nearly all the land), and the offset keeps these presets the low, sunken hills, and the share of land, they
+// were drawn with.
+
 export const PRESETS: Record<string, Preset> = {
   Continents: {
     sea: 0.505,
@@ -32,7 +36,7 @@ export const PRESETS: Record<string, Preset> = {
     stack: [
       L({ name: 'Continents', type: 'fbm', op: 1, scale: 1.25, oct: 6, warp: 0.7 }),
       L({ name: 'Mountain chains', type: 'ridged', op: 0.42, scale: 2.6, mask: 'inland', warp: 0.5, seed: 4 }),
-      L({ name: 'Rolling hills', type: 'billow', op: 0.14, scale: 7, oct: 4, mask: 'inland', seed: 9 }),
+      L({ name: 'Rolling hills', type: 'billow', op: 0.14, scale: 7, oct: 4, offset: -0.6, mask: 'inland', seed: 9 }),
       L({ name: 'Bays and inlets', type: 'cellular', blend: 'subtract', op: 0.16, scale: 4.5, warp: 0.8, seed: 5 }),
     ],
   },
@@ -56,7 +60,7 @@ export const PRESETS: Record<string, Preset> = {
       L({ name: 'One great land', type: 'fbm', op: 1, scale: 0.75, oct: 6, warp: 1.1, offset: 0.05 }),
       L({ name: 'Spine of the world', type: 'ridged', op: 0.5, scale: 1.8, mask: 'inland', warp: 0.6, seed: 2 }),
       L({ name: 'Northern weight', type: 'gradient', op: 0.25, scale: 1, mask: 'north' }),
-      L({ name: 'Hills', type: 'billow', op: 0.12, scale: 6, oct: 4, mask: 'inland', seed: 6 }),
+      L({ name: 'Hills', type: 'billow', op: 0.12, scale: 6, oct: 4, offset: -0.9, mask: 'inland', seed: 6 }),
     ],
   },
   'Shattered isles': {
@@ -77,7 +81,7 @@ export const PRESETS: Record<string, Preset> = {
     wet: -0.3,
     stack: [
       L({ name: 'Old shields', type: 'fbm', op: 1, scale: 1.1, oct: 6, warp: 0.5 }),
-      L({ name: 'Dune seas', type: 'billow', op: 0.12, scale: 9, oct: 3, mask: 'inland', seed: 2 }),
+      L({ name: 'Dune seas', type: 'billow', op: 0.12, scale: 9, oct: 3, offset: -0.9, mask: 'inland', seed: 2 }),
       L({ name: 'Rim ranges', type: 'ridged', op: 0.5, scale: 2.2, mask: 'inland', seed: 5, warp: 0.7 }),
     ],
   },
@@ -117,7 +121,7 @@ export const PRESETS: Record<string, Preset> = {
       L({ name: 'Lands', type: 'fbm', op: 1, scale: 1.4, oct: 6, warp: 0.3 }),
       L({ name: 'Where mountains go', type: 'cellular', op: 0.5, scale: 2.4, seed: 4, contrast: 1.6, offset: -0.2, mute: true }),
       L({ name: 'Mountain webs', type: 'ridged', blend: 'hardlight', op: 0.55, scale: 3.4, seed: 7, mask: 'layer', maskLayer: 2 }),
-      L({ name: 'Sunken valleys', type: 'billow', blend: 'softlight', op: 0.35, scale: 5, oct: 4, seed: 9, mask: 'inland' }),
+      L({ name: 'Sunken valleys', type: 'billow', blend: 'softlight', op: 0.35, scale: 5, oct: 4, offset: -0.9, seed: 9, mask: 'inland' }),
     ],
   },
   'Ember world': {
@@ -130,7 +134,7 @@ export const PRESETS: Record<string, Preset> = {
       L({ name: 'Fire ranges', type: 'ridged', blend: 'hardlight', op: 0.45, scale: 2.6, warp: 0.7, seed: 3 }),
       L({ name: 'Cracks', type: 'cellular', blend: 'subtract', op: 0.14, scale: 6, warp: 0.6, seed: 5 }),
       L({ name: 'Lava and ash', role: 'colour', colourBy: 'height', op: 0.94, c1: '#ffcf5c', c2: '#5a1f17', c3: '#8c8581', mid: true }),
-      L({ name: 'Soot', role: 'colour', colourBy: 'pattern', colourBlend: 'multiply', type: 'billow', scale: 4, seed: 11, op: 0.4, c1: '#55504c', c3: '#ffffff', mid: false, mask: 'inland' }),
+      L({ name: 'Soot', role: 'colour', colourBy: 'pattern', colourBlend: 'multiply', type: 'billow', scale: 4, seed: 11, op: 0.4, offset: -0.9, c1: '#55504c', c3: '#ffffff', mid: false, mask: 'inland' }),
       L({ name: 'Glowing rifts', role: 'colour', colourBy: 'pattern', colourBlend: 'screen', type: 'ridged', scale: 3.5, oct: 4, warp: 0.8, seed: 7, contrast: 3, offset: -0.5, op: 0.9, c1: '#000000', c3: '#ff8a1f', mid: false, mask: 'inland' }),
     ],
   },

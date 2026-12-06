@@ -37,6 +37,25 @@ export interface View {
   proj: Projection;
 }
 
+/** A flat map whose centre is off the equator is drawn tilted: north is not straight up. The globe is never "tilted". */
+export function isTilted(v: View): boolean {
+  return v.proj !== 'globe' && Math.abs(v.lat) > 1e-6;
+}
+
+/** The same view with north straight up: centred on the equator, at the same longitude and zoom. */
+export function northUp(v: View): View {
+  return { ...v, lat: 0 };
+}
+
+/**
+ * Change the map's shape. Leaving the globe for a flat map sets the map upright (the globe is usually tipped a
+ * little towards the viewer, which on a flat map would put the pole inside the picture); the longitude stays.
+ * Between two flat maps, and back to the globe, the centre is kept as it is.
+ */
+export function withProjection(v: View, proj: Projection): View {
+  return v.proj === 'globe' && proj !== 'globe' ? northUp({ ...v, proj }) : { ...v, proj };
+}
+
 export interface Pad {
   l: number;
   r: number;
