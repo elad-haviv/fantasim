@@ -7,13 +7,18 @@
 import { cleanAnnotations, type Annotations } from './annotations';
 import { SIMULATOR_VERSION, cleanSim, type SimSettings } from './simulation';
 
-export const APP_VERSION = '0.1.0';
+/** 0.1.0 was milestone 1a (file format 0); 0.2.0 is milestone 1b (file format 1). Kept in step with the package versions. */
+export const APP_VERSION = '0.2.0';
 /** Bump when the same inputs would give a different planet. */
 export const GENERATOR_VERSION = 'terrain-1';
 /** 0: a flat list of planets. 1: star systems, moons, planes and the sky settings. */
 export const FORMAT_VERSION = 1;
 export const FILE_EXTENSION = '.fantasim';
 export const MAX_LAYERS = 12;
+/** The sea can never fill the whole height range: the land above it is divided by what is left. */
+export const MAX_SEA = 0.98;
+/** The longest name of a world, system, body or layer, counted in characters and not in UTF-16 units. */
+export const MAX_NAME = 200;
 /** Pictures (height images and colour images together) one body's layers can use at once. */
 export const MAX_IMAGES = 4;
 
@@ -398,6 +403,44 @@ const num = (v: unknown, def: number, lo: number, hi: number): number => {
   return n < lo ? lo : n > hi ? hi : n;
 };
 const str = (v: unknown, def: string): string => (typeof v === 'string' && v.length ? v.slice(0, 200) : def);
+
+const segmenter = typeof Intl !== 'undefined' && 'Segmenter' in Intl ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+/**
+ * The first `max` characters of a text, counted in code points. The cut never falls inside a surrogate pair,
+ * and never between a letter and the marks or joiners that belong to it.
+ */
+export function clipText(text: string, max: number): string {
+  let count = 0;
+  let end = 0;
+  const pieces = segmenter ? Array.from(segmenter.segment(text), (s) => s.segment) : Array.from(text);
+  for (const piece of pieces) {
+    const n = Array.from(piece).length;
+    if (count + n > max) break;
+    count += n;
+    end += piece.length;
+  }
+  return text.slice(0, end);
+}
+/** A name while it is being typed: cut to the limit and otherwise left alone, so a space can be typed. */
+export const clipName = (name: string): string => clipText(name, MAX_NAME);
+/** A name to keep: trimmed and cut to the limit, or `def` when nothing is left. Blank and empty are the same. */
+export function cleanName(v: unknown, def: string): string {
+  if (typeof v !== 'string') return def;
+  return clipName(v.trim()).trim() || def;
+}
+
+/** What `readWorld` found wrong with a file that could still be opened. */
+interface Found {
+  /** Bodies that had more layers than a body can hold, with how many each had. */
+  cut: { name: string; layers: number }[];
+}
+const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
+/** An entry of a list in the file. Anything but an object means the file is damaged: it is not turned into a default. */
+function entry(raw: unknown, what: string): Record<string, unknown> {
+  if (isRecord(raw)) return raw;
+  const holds = raw === null || raw === undefined ? 'nothing' : Array.isArray(raw) ? 'a list' : typeof raw === 'string' ? 'a piece of text' : `a ${typeof raw}`;
+  throw new WorldFileError(`This world file is damaged: ${what} holds ${holds} where its settings should be.`);
+}
 const pick = <T extends string>(v: unknown, all: readonly T[], def: T): T =>
   typeof v === 'string' && (all as readonly string[]).includes(v) ? (v as T) : def;
 
@@ -421,8 +464,8 @@ function cleanImage(raw: unknown): LayerImage | null {
   return { kind, w, h, url: r.url };
 }
 
-function cleanLayer(raw: unknown): Layer {
-  const r = (raw ?? {}) as Record<string, unknown>;
+function cleanLayer(raw: unknown, i = 0): Layer {
+  const r = entry(raw, `layer ${i + 1}`);
   const d = LAYER_DEFAULTS;
   const role = pick(r.role, ROLES, d.role);
   const type = pick(r.type, NOISE_TYPES, d.type);
@@ -445,7 +488,7 @@ function cleanLayer(raw: unknown): Layer {
     shade: r.shade === undefined ? d.shade : r.shade === true,
     // A picture of the wrong kind for what the layer does is dropped.
     image: image && image.kind === imageKindFor({ role, type, colourBy }) ? image : null,
-    name: str(r.name, d.name),
+    name: cleanName(r.name, d.name),
     type,
     blend: pick(r.blend, BLEND_MODES, d.blend),
     op: num(r.op, d.op, 0, 1),
@@ -466,7 +509,7 @@ function cleanLayer(raw: unknown): Layer {
 
 /** Rules that span the stack: a layer mask must point at another layer that is there. */
 function cleanStack(raw: unknown[]): Layer[] {
-  const stack = raw.slice(0, MAX_LAYERS).map(cleanLayer);
+  const stack = raw.slice(0, MAX_LAYERS).map((l, i) => cleanLayer(l, i));
   stack.forEach((l, i) => {
     if (l.mask !== 'layer') l.maskLayer = -1;
     else if (l.maskLayer < 0 || l.maskLayer >= stack.length || l.maskLayer === i) {
@@ -502,9 +545,11 @@ class Ids {
   }
 }
 
-function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, parent?: Body): Body {
-  const r = (raw ?? {}) as Record<string, unknown>;
+function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, found: Found, parent?: Body): Body {
+  const r = entry(raw, `${kind} ${i + 1}`);
+  const name = cleanName(r.name, `${KIND_LABELS[kind]} ${i + 1}`);
   const stack = Array.isArray(r.stack) ? cleanStack(r.stack) : [];
+  if (Array.isArray(r.stack) && r.stack.length > MAX_LAYERS) found.cut.push({ name, layers: r.stack.length });
   const sky = cleanSky(r.sky, r.tilt);
   if (parent) {
     sky.yearDays = parent.sky.yearDays;
@@ -515,11 +560,11 @@ function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, parent?: B
   const stored = num(r.tilt, derived, 0, 1);
   const body: Body = {
     id: ids.take(r.id, 'body'),
-    name: str(r.name, `${KIND_LABELS[kind]} ${i + 1}`),
+    name,
     kind,
     seed: Math.round(num(r.seed, 1, 0, 99999)),
     cells: Math.round(num(r.cells, 40000, 2000, 100000)),
-    sea: num(r.sea, 0.5, 0, 1),
+    sea: num(r.sea, 0.5, 0, MAX_SEA),
     curve: num(r.curve, 1.3, 0.3, 4),
     temp: num(r.temp, 0, -1, 1),
     wet: num(r.wet, 0, -1, 1),
@@ -534,19 +579,19 @@ function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, parent?: B
   };
   if (r.sim !== undefined) body.sim = cleanSim(r.sim, body.seed);
   if (kind === 'planet' && Array.isArray(r.moons)) {
-    body.moons = r.moons.slice(0, LIMITS.moons).map((m, k) => cleanBody(m, k, 'moon', ids, body));
+    body.moons = r.moons.slice(0, LIMITS.moons).map((m, k) => cleanBody(m, k, 'moon', ids, found, body));
   }
   return body;
 }
 
-function cleanSystem(raw: unknown, i: number, ids: Ids): StarSystem {
-  const r = (raw ?? {}) as Record<string, unknown>;
-  const star = (r.star ?? {}) as Record<string, unknown>;
+function cleanSystem(raw: unknown, i: number, ids: Ids, found: Found): StarSystem {
+  const r = entry(raw, `system ${i + 1}`);
+  const star = (isRecord(r.star) ? r.star : {}) as Record<string, unknown>;
   return {
     id: ids.take(r.id, 'system'),
-    name: str(r.name, `System ${i + 1}`),
-    star: { name: str(star.name, 'Sun'), kind: pick(star.kind, STAR_KINDS, 'yellow') },
-    bodies: Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, k) => cleanBody(b, k, 'planet', ids)) : [],
+    name: cleanName(r.name, `System ${i + 1}`),
+    star: { name: cleanName(star.name, 'Sun'), kind: pick(star.kind, STAR_KINDS, 'yellow') },
+    bodies: Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, k) => cleanBody(b, k, 'planet', ids, found)) : [],
   };
 }
 
@@ -564,40 +609,56 @@ export function serializeWorld(world: WorldFile, now: Date = new Date()): string
   return JSON.stringify(out, null, 2);
 }
 
+/** A world read from a file, with what the person should be told about it. */
+export interface ReadWorld {
+  world: WorldFile;
+  /** Whole sentences on what was changed while reading, such as layers past the limit that were left out. */
+  warnings: string[];
+}
+
 /**
  * Read a .fantasim file. Unknown fields are dropped and out-of-range numbers
  * are clamped, so a hand-edited file cannot put the app in a broken state.
  */
 export function parseWorld(text: string): WorldFile {
+  return readWorld(text).world;
+}
+
+/** `parseWorld`, and what it had to change to open the file. */
+export function readWorld(text: string): ReadWorld {
   let raw: unknown;
   try {
-    raw = JSON.parse(text);
+    // A byte order mark at the start is legal in a UTF-8 file but not in JSON.
+    raw = JSON.parse(text.charCodeAt(0) === 0xfeff ? text.slice(1) : text);
   } catch {
     throw new WorldFileError('This file is not a Fantasim world: it is not valid JSON.');
   }
   const r = raw as Record<string, unknown> | null;
-  if (!r || typeof r !== 'object' || r.format !== 'fantasim') {
+  if (!isRecord(r) || r.format !== 'fantasim') {
     throw new WorldFileError('This file is not a Fantasim world.');
   }
-  if (typeof r.formatVersion !== 'number' || r.formatVersion > FORMAT_VERSION) {
-    throw new WorldFileError(
-      `This world was saved by a newer Fantasim (file format ${String(r.formatVersion)}). Update the app to open it.`,
-    );
+  const version = r.formatVersion;
+  if (typeof version !== 'number' || !Number.isInteger(version) || version < 0) {
+    throw new WorldFileError('This is not a Fantasim world file: it has no valid format version.');
   }
+  if (version > FORMAT_VERSION) {
+    throw new WorldFileError(`This world was saved by a newer Fantasim (file format ${version}). Update the app to open it.`);
+  }
+  const found: Found = { cut: [] };
   const ids = new Ids();
   let systems: StarSystem[];
   let planes: Body[] = [];
   let currentRaw: unknown = r.current;
-  if (r.formatVersion < 1) {
+  if (version < 1) {
     // Version 0 was a flat list of planets: they become the planets of one star system.
-    const bodies = Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, i) => cleanBody(b, i, 'planet', ids)) : [];
+    const bodies = Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, i) => cleanBody(b, i, 'planet', ids, found)) : [];
     systems = bodies.length
       ? [{ id: ids.take('system-1', 'system'), name: `${bodies[0].name} system`, star: { name: 'Sun', kind: 'yellow' }, bodies }]
       : [];
     currentRaw = bodies[Math.round(num(r.current, 0, 0, Math.max(0, bodies.length - 1)))]?.id;
   } else {
-    systems = Array.isArray(r.systems) ? r.systems.slice(0, LIMITS.systems).map((s, i) => cleanSystem(s, i, ids)) : [];
-    planes = Array.isArray(r.planes) ? r.planes.slice(0, LIMITS.planes).map((b, i) => cleanBody(b, i, 'plane', ids)) : [];
+    systems = Array.isArray(r.systems) ? r.systems.slice(0, LIMITS.systems).map((s, i) => cleanSystem(s, i, ids, found)) : [];
+    planes = Array.isArray(r.planes) ? r.planes.slice(0, LIMITS.planes).map((b, i) => cleanBody(b, i, 'plane', ids, found)) : [];
   }
   const all = [...systems.flatMap((s) => s.bodies.flatMap((p) => [p, ...p.moons])), ...planes];
   if (!all.length) throw new WorldFileError('This world file has no planets in it.');
@@ -605,20 +666,24 @@ export function parseWorld(text: string): WorldFile {
   const isPlane = new Set(planes.map((b) => b.id));
   const portals: Portal[] = [];
   for (const raw of Array.isArray(r.portals) ? r.portals.slice(0, LIMITS.portals) : []) {
-    const p = (raw ?? {}) as Record<string, unknown>;
+    if (!isRecord(raw)) continue;
+    const p = raw;
     // A portal whose ends are gone is dropped rather than left pointing at nothing.
     if (typeof p.plane !== 'string' || typeof p.to !== 'string') continue;
     if (!isPlane.has(p.plane) || !known.has(p.to) || p.plane === p.to) continue;
-    portals.push({ id: ids.take(p.id, 'portal'), name: str(p.name, 'Portal'), plane: p.plane, to: p.to });
+    portals.push({ id: ids.take(p.id, 'portal'), name: cleanName(p.name, 'Portal'), plane: p.plane, to: p.to });
   }
   const nowIso = new Date().toISOString();
-  return {
+  const warnings = found.cut.map(
+    (c) => `${all.length === 1 ? 'It' : `“${c.name}”`} had ${c.layers} layers; Fantasim keeps the first ${MAX_LAYERS}.`,
+  );
+  const world: WorldFile = {
     format: 'fantasim',
     formatVersion: FORMAT_VERSION,
     app: str(r.app, 'unknown'),
     generator: str(r.generator, 'unknown'),
     simulator: str(r.simulator, 'unknown'),
-    name: str(r.name, 'Untitled world'),
+    name: cleanName(r.name, 'Untitled world'),
     created: str(r.created, nowIso),
     modified: str(r.modified, nowIso),
     current: typeof currentRaw === 'string' && known.has(currentRaw) ? currentRaw : all[0].id,
@@ -626,6 +691,7 @@ export function parseWorld(text: string): WorldFile {
     planes,
     portals,
   };
+  return { world, warnings };
 }
 
 /** True when the file was built by a different generator, so the planet may look different now. */
@@ -638,12 +704,21 @@ export function simulatorChanged(world: WorldFile): boolean {
   return world.simulator !== undefined && world.simulator !== 'unknown' && world.simulator !== SIMULATOR_VERSION;
 }
 
+/** The longest file name offered, before the extension. Well inside what any file system takes, even at four bytes a character. */
+const MAX_FILE_NAME = 80;
+/**
+ * The name a world is saved under. Letters and digits of any script are kept; a run of anything else
+ * becomes one dash. A world with no letters or digits in its name is saved as "world".
+ */
 export function fileNameFor(world: WorldFile): string {
+  // Marks stay with the letter they belong to, so pointed Hebrew and Indic vowel signs survive.
   const slug = world.name
+    .normalize('NFC')
     .toLowerCase()
-    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/[^\p{L}\p{N}\p{M}]+/gu, '-')
+    .replace(/(^|-)\p{M}+/gu, '$1')
     .replace(/^-+|-+$/g, '');
-  return (slug || 'world') + FILE_EXTENSION;
+  return (clipText(slug, MAX_FILE_NAME).replace(/-+$/, '') || 'world') + FILE_EXTENSION;
 }
 
 /**

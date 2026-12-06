@@ -7,6 +7,7 @@ import { KIND_PRESETS, newBody, planetName } from './presets';
 import {
   KIND_LABELS, LIMITS, SKY_LIMITS, tiltFromDegrees,
   type Body, type BodyKind, type Portal, type Sky, type StarSystem, type WorldFile,
+  cleanName, clipName,
 } from './world';
 
 export interface BodyRef {
@@ -148,7 +149,7 @@ export function addPlane(world: WorldFile, seed: number): Added {
 
 /** Rename a star system or a body. An empty name is not kept. */
 export function renameNode(world: WorldFile, id: string, name: string): WorldFile {
-  const clean = name.slice(0, 200);
+  const clean = clipName(name);
   if (!clean.trim()) return world;
   const system = findSystem(world, id);
   if (system) return withSystem(world, { ...system, name: clean });
@@ -284,7 +285,7 @@ export function addPortal(world: WorldFile, planeId: string, toId: string, name 
   const plane = findBody(world, planeId);
   if (!plane || plane.body.kind !== 'plane' || !findBody(world, toId) || planeId === toId) return nothing(world);
   if (world.portals.length >= LIMITS.portals) return nothing(world);
-  const portal: Portal = { id: freshId(world, 'portal'), name: name.slice(0, 200) || 'Portal', plane: planeId, to: toId };
+  const portal: Portal = { id: freshId(world, 'portal'), name: cleanName(name, 'Portal'), plane: planeId, to: toId };
   return { world: { ...world, portals: [...world.portals, portal] }, id: portal.id };
 }
 

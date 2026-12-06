@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APP_VERSION, FORMAT_VERSION, GENERATOR_VERSION, MAX_IMAGES, MAX_LAYERS, PRESETS, PackedImage, PackedPicture, WorldFileError,
+  APP_VERSION, FORMAT_VERSION, GENERATOR_VERSION, MAX_IMAGES, MAX_LAYERS, MAX_SEA, PRESETS, PackedImage, PackedPicture, WorldFileError,
   greyFromUrl, greyToUrl, insertLayer, makeLayer, moveLayer, removeLayer, addMoon, addPlane, addPlanet, addPortal, addSystem,
   canDelete, canMove, climateInputs, currentBody, deleteNode, duplicateNode, fileNameFor, findBody, hash3, hashString,
   keyed, listBodies, moveNode, newBody, newWorld, packStack, parseWorld, renameNode, rerollSeed, selectBody,
@@ -87,7 +87,7 @@ describe('world file', () => {
       }),
     );
     const b = currentBody(w);
-    expect(b.sea).toBe(1);
+    expect(b.sea).toBe(MAX_SEA);
     expect(b.cells).toBe(2000);
     expect(b.stack.length).toBe(MAX_LAYERS);
     expect(b.stack[0].type).toBe('fbm');
@@ -162,7 +162,7 @@ describe('world file', () => {
               },
             ],
           },
-          'junk',
+          { id: 'x' },
         ],
         planes: [{ id: 'p', moons: [{}] }, { id: 'q' }],
         portals: [

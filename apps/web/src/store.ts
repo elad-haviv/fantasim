@@ -1,13 +1,13 @@
 import { useCallback, useReducer, useRef } from 'react';
 import type { WorldFile } from '@fantasim/core';
 
-interface History {
+export interface History {
   past: WorldFile[];
   present: WorldFile;
   future: WorldFile[];
 }
 
-type Action =
+export type Action =
   | { kind: 'set'; world: WorldFile; merge: boolean }
   | { kind: 'quiet'; world: WorldFile }
   | { kind: 'replace'; world: WorldFile }
@@ -16,7 +16,8 @@ type Action =
 
 const LIMIT = 100;
 
-function reduce(h: History, a: Action): History {
+/** The undo history as a pure step, so it can be tested without a browser. */
+export function reduce(h: History, a: Action): History {
   switch (a.kind) {
     case 'set':
       if (a.world === h.present) return h;
@@ -28,6 +29,7 @@ function reduce(h: History, a: Action): History {
       // A change that is not worth an undo step, such as which map is open.
       return { ...h, present: a.world };
     case 'replace':
+      // Only for the world picked up at the start of a visit, when there is nothing yet to go back to.
       return { past: [], present: a.world, future: [] };
     case 'undo':
       if (!h.past.length) return h;

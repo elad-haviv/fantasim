@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
-  packStack, parseWorld, rerollSeed, selectBody, skyFacts, withBody, type Body,
+  packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
 } from '@fantasim/core';
 import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
 import { PROJECTIONS, nextProjection, zoomView } from '@fantasim/render';
@@ -15,6 +15,7 @@ import { PlanetPanel } from './panels/PlanetPanel';
 import { Crumbs, PLANES_NODE, UniverseBrowser, WORLD_NODE } from './panels/Universe';
 import { Segmented, TickMenu } from './panels/controls';
 import { autosave, downloadWorld, loadAutosave, loadPrefs, savePrefs } from './storage';
+import { focusables, isTyping } from './keys';
 import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
 
@@ -70,6 +71,7 @@ const KEYS: [string, string][] = [
   ['S', 'Switch between atlas and satellite style'],
   ['O', 'Next overlay'],
   ['R', 'Reroll the planet'],
+  ['F2', 'Rename the layer whose name has the focus'],
   ['[', 'Hide or show the settings'],
   ['U', 'Open or close the Universe list'],
   ['Ctrl Z', 'Undo'],
@@ -77,7 +79,7 @@ const KEYS: [string, string][] = [
   ['Ctrl S', 'Save the world as a file'],
   ['Ctrl O', 'Open a world file'],
   ['?', 'This list'],
-  ['Esc', 'Close'],
+  ['Esc', 'Close, or leave a text box'],
 ];
 
 const deg = (rad: number, pos: string, neg: string) => `${Math.abs((rad * 180) / Math.PI).toFixed(1)}° ${rad >= 0 ? pos : neg}`;
@@ -128,8 +130,9 @@ function Legend({ overlay, terrain }: { overlay: Overlay; terrain: Terrain | nul
 export function App() {
   const { world, canUndo, canRedo, setWorld, nudgeWorld, replaceWorld, undo, redo } = useWorld(useMemo(() => newWorld(), []));
   const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(DEFAULT_PREFS));
-  const [terrain, setTerrain] = useState<Terrain | null>(null);
-  const [building, setBuilding] = useState(true);
+  // The cells last built, with what they were built from, and the key of a build that failed.
+  const [built, setBuilt] = useState<{ terrain: Terrain; key: string; of: string } | null>(null);
+  const [failed, setFailed] = useState<string | null>(null);
   const [thumbs, setThumbs] = useState<ImageData[]>([]);
   const [hover, setHover] = useState<HoverInfo | null>(null);
   const [fps, setFps] = useState<number | null>(null);
@@ -138,6 +141,8 @@ export function App() {
   const [keysOpen, setKeysOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const keysButton = useRef<HTMLButtonElement>(null);
+  const keysSheet = useRef<HTMLDivElement>(null);
   // The universe browser takes the place of the settings panel; `universe` is the node it shows the details of.
   const [universe, setUniverse] = useState<string | null>(null);
   const here = currentRef(world);
@@ -166,21 +171,25 @@ export function App() {
   const openText = useCallback(
     (text: string, quiet = false) => {
       try {
-        const w = parseWorld(text);
-        replaceWorld(w);
-        if (!quiet) {
-          say(
-            generatorChanged(w)
-              ? `Opened “${w.name}”. It was made with generator ${w.generator}; this app uses ${GENERATOR_VERSION}, so the planet may look different.`
-              : `Opened “${w.name}”.`,
-            generatorChanged(w),
-          );
-        }
+        const { world: w, warnings } = readWorld(text);
+        if (quiet) return replaceWorld(w);
+        // The world that was open stays in the undo history, the way it does for New.
+        setWorld(w);
+        const changed = generatorChanged(w);
+        say(
+          [
+            `Opened “${w.name}”.`,
+            ...warnings,
+            ...(changed ? [`It was made with generator ${w.generator}; this app uses ${GENERATOR_VERSION}, so the planet may look different.`] : []),
+            'Undo brings the last world back.',
+          ].join(' '),
+          changed,
+        );
       } catch (err) {
         say(err instanceof WorldFileError ? err.message : 'That file could not be opened.', true);
       }
     },
-    [replaceWorld, say],
+    [replaceWorld, setWorld, say],
   );
 
   // Pick up the world from the last visit.
@@ -190,34 +199,73 @@ export function App() {
       .catch(() => undefined)
       .finally(() => setLoaded(true));
   }, [openText]);
+  // The world is kept a moment after each change. `unsaved` is the change still waiting for that moment.
+  const unsaved = useRef<WorldFile | null>(null);
+  const flush = useCallback(() => {
+    const w = unsaved.current;
+    if (!w) return;
+    unsaved.current = null;
+    autosave(w).catch(() => undefined);
+  }, []);
   useEffect(() => {
     if (!loaded) return;
-    const id = setTimeout(() => autosave(world).catch(() => undefined), 600);
+    unsaved.current = world;
+    const id = setTimeout(flush, 600);
     return () => clearTimeout(id);
-  }, [world, loaded]);
+  }, [world, loaded, flush]);
+  // Leaving the page (a reload, a closed tab, another app on a phone) must not lose the change that was waiting.
+  useEffect(() => {
+    const onHide = () => {
+      if (document.visibilityState === 'hidden') flush();
+    };
+    window.addEventListener('pagehide', flush);
+    window.addEventListener('beforeunload', flush);
+    document.addEventListener('visibilitychange', onHide);
+    return () => {
+      window.removeEventListener('pagehide', flush);
+      window.removeEventListener('beforeunload', flush);
+      document.removeEventListener('visibilitychange', onHide);
+    };
+  }, [flush]);
 
   // The real planet, on cells, in a worker. The GPU preview does not wait for it.
   const client = useRef<TerrainClient | null>(null);
+  // Only what the generator reads: a new name, note or moon does not rebuild the cells, and nor does a colour layer.
+  const terrainKey = useMemo(() => keyOfTerrain(packed, body.cells), [packed, body.cells]);
+  // Which planet the cells belong to. Another world, another body or another seed is another planet altogether.
+  const planet = `${world.created}|${body.id}|${body.seed}`;
+  const wanted = useRef({ key: terrainKey, of: planet });
+  wanted.current = { key: terrainKey, of: planet };
   useEffect(() => {
     const c = new TerrainClient(
-      (t, error) => {
-        if (t) setTerrain(t);
-        else if (error) say('The planet’s cells could not be built: ' + error, true);
+      (t, key, error) => {
+        // Cells for anything but the planet as it is now are out of date: they are never shown.
+        if (key !== wanted.current.key) return;
+        if (t) setBuilt({ terrain: t, key, of: wanted.current.of });
+        else {
+          setFailed(key);
+          if (error) say('The planet’s cells could not be built: ' + error, true);
+        }
       },
-      setBuilding,
+      () => undefined,
     );
     client.current = c;
     return () => c.dispose();
   }, [say]);
-  // Only what the generator reads: a new name, note or moon does not rebuild the cells, and nor does a colour layer.
-  const terrainKey = useMemo(() => keyOfTerrain(packed, body.cells), [packed, body.cells]);
   useEffect(() => {
     if (!loaded) return;
-    setBuilding(true);
-    const id = setTimeout(() => client.current?.request(body), 220);
+    const id = setTimeout(() => client.current?.request(body, terrainKey), 220);
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [terrainKey, loaded]);
+  const building = built?.key !== terrainKey && failed !== terrainKey;
+  // While a slider of the same planet is dragged, its last cells stay on screen (marked as being worked out).
+  // The cells of another planet never do: its rivers and biomes would be drawn over the wrong land.
+  const terrain = built && (built.key === terrainKey || built.of === planet) ? built.terrain : null;
+  // The biome overlay is painted from the cells, so it waits for them too.
+  const overlay: Overlay = prefs.overlay === 'biome' && !terrain ? 'none' : prefs.overlay;
+  // What was read under the cursor belongs to the cells it was read from.
+  useEffect(() => setHover(null), [terrain, planet]);
 
   const changeBody = useCallback((b: Body, tag?: string, held?: boolean) => setWorld(withBody(world, b), tag, held), [world, setWorld]);
   const view = prefs.view;
@@ -244,14 +292,56 @@ export function App() {
 
   const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks });
   stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks };
+  // Keys that must work from anywhere, a text box included, and the keys of an open dialog. They are heard on the way
+  // down, before a text box can keep a key to itself.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const mod = (e.ctrlKey || e.metaKey) && !e.altKey;
+      const k = e.key.toLowerCase();
+      const file = mod && !e.shiftKey && (k === 's' || k === 'o');
+      // The browser's own "save page" and "open file" never come up over the app.
+      if (file) e.preventDefault();
+      if (stateRef.current.keysOpen) {
+        // A dialog is open: nothing behind it hears a key.
+        e.stopPropagation();
+        const sheet = keysSheet.current;
+        if (e.key === 'Escape' || (e.key === '?' && !mod)) {
+          e.preventDefault();
+          setKeysOpen(false);
+        } else if (e.key === 'Tab' && sheet) {
+          // Tab goes round the dialog and not out of it.
+          const stops = focusables(sheet);
+          const at = stops.indexOf(document.activeElement as HTMLElement);
+          const next = stops[(at + (e.shiftKey ? -1 : 1) + stops.length) % stops.length] ?? sheet;
+          e.preventDefault();
+          next.focus();
+        }
+        return;
+      }
+      if (!file || e.repeat) return;
+      e.stopPropagation();
+      if (k === 's') save();
+      else fileInput.current?.click();
+    };
+    window.addEventListener('keydown', onKey, true);
+    return () => window.removeEventListener('keydown', onKey, true);
+  }, [save]);
+  // The Keys dialog takes the focus when it opens and hands it back to its button when it closes.
+  const keysWasOpen = useRef(false);
+  useEffect(() => {
+    if (keysOpen) (keysSheet.current?.querySelector('button') ?? keysSheet.current)?.focus();
+    else if (keysWasOpen.current) keysButton.current?.focus();
+    keysWasOpen.current = keysOpen;
+  }, [keysOpen]);
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
-      // Sliders, tick boxes and the colour picker take no text, so the map keys still work from them.
-      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && !['range', 'checkbox', 'color'].includes((el as HTMLInputElement).type);
-      const { prefs: p, keysOpen: ko, universe: uo, at } = stateRef.current;
+      const typing = isTyping(el);
+      const { prefs: p, universe: uo, at } = stateRef.current;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
+      // In a text box Ctrl Z and Ctrl Y undo the typing, as they do everywhere else.
+      if (mod && typing) return;
       if (mod && k === 'z') {
         e.preventDefault();
         if (e.shiftKey) redo();
@@ -259,12 +349,9 @@ export function App() {
         return;
       }
       if (mod && k === 'y') return e.preventDefault(), redo();
-      if (mod && k === 's') return e.preventDefault(), save();
-      if (mod && k === 'o') return e.preventDefault(), fileInput.current?.click();
       if (mod || e.altKey) return;
       if (e.key === 'Escape') {
-        if (ko) setKeysOpen(false);
-        else if (typing) el!.blur();
+        if (typing) el!.blur();
         else if (stateRef.current.marks.escape()) return;
         else if (uo !== null) setUniverse(null);
         return;
@@ -272,7 +359,7 @@ export function App() {
       if (typing) return;
       // The arrow keys belong to a slider that has the focus: they change its value, not the view.
       if (e.key.startsWith('Arrow') && el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return;
-      if (!ko && stateRef.current.marks.key(e)) return e.preventDefault();
+      if (stateRef.current.marks.key(e)) return e.preventDefault();
       const step = 0.35 / p.view.zoom;
       if (k === 'g') setPrefs({ view: { ...p.view, proj: nextProjection(p.view.proj) } });
       else if (k === 's') setPrefs({ mapStyle: p.mapStyle === 'satellite' ? 'atlas' : 'satellite' });
@@ -280,7 +367,7 @@ export function App() {
       else if (k === 'r') reroll();
       else if (e.key === '[') setPrefs({ panel: !p.panel });
       else if (k === 'u') setUniverse(uo === null ? at : null);
-      else if (e.key === '?') setKeysOpen(!ko);
+      else if (e.key === '?') setKeysOpen(true);
       else if (e.key === '+' || e.key === '=') setPrefs({ view: zoomView(p.view, 1.4) });
       else if (e.key === '-' || e.key === '_') setPrefs({ view: zoomView(p.view, 1 / 1.4) });
       else if (e.key === 'ArrowLeft') setPrefs({ view: { ...p.view, lon: p.view.lon - step } });
@@ -292,7 +379,7 @@ export function App() {
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [undo, redo, save, reroll, setPrefs]);
+  }, [undo, redo, reroll, setPrefs]);
 
   const stopFly = marks.stopFly;
   const onView = useCallback(
@@ -303,7 +390,7 @@ export function App() {
     [setPrefs, stopFly],
   );
   const onMapError = useCallback((m: string) => setFatal(m), []);
-  const stats = terrain?.stats;
+  const stats = building ? undefined : terrain?.stats;
 
   return (
     <div
@@ -339,25 +426,27 @@ export function App() {
           Universe
         </button>
         <div className="spacer" />
-        <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl Z)">
-          Undo
-        </button>
-        <button type="button" onClick={redo} disabled={!canRedo} title="Redo (Ctrl Shift Z)">
-          Redo
-        </button>
-        <span className="sep" />
-        <button type="button" onClick={startNew} title="Start a new world">
-          New
-        </button>
-        <button type="button" onClick={() => fileInput.current?.click()} title="Open a .fantasim file (Ctrl O)">
-          Open
-        </button>
-        <button type="button" className="primary" onClick={save} title="Save the world as a .fantasim file (Ctrl S)">
-          Save
-        </button>
-        <button type="button" className="round" onClick={() => setKeysOpen(true)} title="Keys (?)" aria-label="Keys">
-          ?
-        </button>
+        <div className="topbar-actions">
+          <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl Z)">
+            Undo
+          </button>
+          <button type="button" onClick={redo} disabled={!canRedo} title="Redo (Ctrl Shift Z)">
+            Redo
+          </button>
+          <span className="sep" />
+          <button type="button" onClick={startNew} title="Start a new world">
+            New
+          </button>
+          <button type="button" onClick={() => fileInput.current?.click()} title="Open a .fantasim file (Ctrl O)">
+            Open
+          </button>
+          <button type="button" className="primary" onClick={save} title="Save the world as a .fantasim file (Ctrl S)">
+            Save
+          </button>
+          <button ref={keysButton} type="button" className="round" onClick={() => setKeysOpen(true)} title="Keys (?)" aria-label="Keys" aria-haspopup="dialog">
+            ?
+          </button>
+        </div>
         <input
           ref={fileInput}
           type="file"
@@ -435,7 +524,7 @@ export function App() {
               onView={onView}
               style={prefs.mapStyle}
               clouds={prefs.clouds}
-              overlay={prefs.overlay}
+              overlay={overlay}
               overlayAlpha={prefs.overlayAlpha}
               graticule={prefs.graticule}
               contours={prefs.contours}
@@ -449,6 +538,14 @@ export function App() {
           )}
 
           <div className="toolbar">
+            {/* A message sits in a row of its own under the buttons, however many rows they take, so it never covers one. */}
+            {notice && (
+              <div className="toast-row">
+                <div className={'toast' + (notice.bad ? ' bad' : '')} role="status">
+                  {notice.text}
+                </div>
+              </div>
+            )}
             <button type="button" className="panel-toggle" onClick={() => setPrefs({ panel: !prefs.panel })} title="Hide or show the settings ([)" aria-pressed={prefs.panel}>
               {prefs.panel ? '‹ Settings' : 'Settings ›'}
             </button>
@@ -494,17 +591,20 @@ export function App() {
               ))}
             </select>
             {prefs.overlay !== 'none' && (
-              <input
-                className="alpha"
-                type="range"
-                min={0.2}
-                max={1}
-                step={0.01}
-                value={prefs.overlayAlpha}
-                aria-label="Overlay strength"
-                title="Overlay strength"
-                onChange={(e) => setPrefs({ overlayAlpha: Number(e.target.value) })}
-              />
+              <label className="alpha-box" title="How strongly the overlay covers the map">
+                <span>Strength</span>
+                <input
+                  className="alpha"
+                  type="range"
+                  min={0.2}
+                  max={1}
+                  step={0.01}
+                  value={prefs.overlayAlpha}
+                  aria-label="Overlay strength"
+                  onChange={(e) => setPrefs({ overlayAlpha: Number(e.target.value) })}
+                />
+                <output>{Math.round(prefs.overlayAlpha * 100)}%</output>
+              </label>
             )}
             <TickMenu
               label="Show"
@@ -553,9 +653,27 @@ export function App() {
             <div className="coach" role="note">
               <h3>Start here</h3>
               <p>
-                This is {body.name}. Drag to turn it and scroll to zoom. <b>Reroll</b> gives a new planet, and the noise
-                layers on the left shape the land. <b>Universe</b> in the top bar lists every system, planet and moon.
-                The tools at the left edge of the map place your own markers, paths, zones and labels.
+                This is {body.name}. Drag the map to move it and scroll to zoom.{' '}
+                {universeNode !== null ? (
+                  <>
+                    <b>Back to the map</b>, at the top of the list on the left, brings back the settings that shape the land.
+                  </>
+                ) : !prefs.panel ? (
+                  <>
+                    <b>Settings</b>, above the map, opens the panel that shapes the land.
+                  </>
+                ) : prefs.side !== 'body' ? (
+                  <>
+                    The <b>{KIND_LABELS[body.kind]}</b> tab, at the top of the panel on the left, has the settings that shape the land.
+                  </>
+                ) : (
+                  <>
+                    In the panel on the left, <b>Reroll</b> gives a new planet and <b>Start from</b> another kind of
+                    world. Scroll that panel down to <b>Layers</b> for the noise layers that shape the land.
+                  </>
+                )}{' '}
+                <b>Universe</b> in the top bar lists every system, planet and moon. The tools at the left edge of the map
+                place your own markers, paths, zones and labels.
               </p>
               <button type="button" className="primary" onClick={() => setPrefs({ welcomed: true })}>
                 Got it
@@ -563,11 +681,6 @@ export function App() {
             </div>
           )}
 
-          {notice && (
-            <div className={'toast' + (notice.bad ? ' bad' : '')} role="status">
-              {notice.text}
-            </div>
-          )}
         </div>
       </div>
 
@@ -606,7 +719,7 @@ export function App() {
 
       {keysOpen && (
         <div className="scrim" onClick={() => setKeysOpen(false)}>
-          <div className="sheet" role="dialog" aria-label="Keys" onClick={(e) => e.stopPropagation()}>
+          <div ref={keysSheet} className="sheet" role="dialog" aria-modal="true" aria-label="Keys" tabIndex={-1} onClick={(e) => e.stopPropagation()}>
             <header>
               <h2>Keys</h2>
               <button type="button" onClick={() => setKeysOpen(false)}>

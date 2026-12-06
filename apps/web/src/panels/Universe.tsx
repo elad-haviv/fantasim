@@ -2,9 +2,10 @@ import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import {
   KIND_LABELS, LIMITS, STAR_KINDS, STAR_LABELS, addMoon, addPlane, addPlanet, addPortal, addSystem, canDelete, canMove,
   climateInputs, currentRef, deleteNode, deletePortal, duplicateNode, findBody, findSystem, kindLabel, listBodies,
-  moveNode, portalsOf, renameNode, rerollSeed, withBody, withPortal, withSystem,
+  moveNode, portalsOf, rerollSeed, withBody, withPortal, withSystem,
   type Added, type Body, type StarKind, type StarSystem, type WorldFile,
 } from '@fantasim/core';
+import { NameInput } from './controls';
 
 /** What the browser is showing the details of: the world, a star system, the planes, or a body (by id). */
 export const WORLD_NODE = 'world';
@@ -54,20 +55,11 @@ export function Crumbs(props: { world: WorldFile; onOpen: (node: string) => void
   );
 }
 
-function NameRow(props: { id: string; label: string; value: string; onChange: (v: string) => void }) {
+function NameRow(props: { id: string; label: string; value: string; fallback: string; onChange: (v: string) => void }) {
   return (
     <div className="row">
       <label htmlFor={props.id}>{props.label}</label>
-      <input
-        id={props.id}
-        type="text"
-        value={props.value}
-        onChange={(e) => props.onChange(e.target.value)}
-        onKeyDown={(e) => {
-          if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur();
-          e.stopPropagation();
-        }}
-      />
+      <NameInput id={props.id} value={props.value} fallback={props.fallback} onChange={props.onChange} />
     </div>
   );
 }
@@ -166,7 +158,7 @@ export function UniverseBrowser(props: {
         })}
         {focused && (
           <div className="node-detail" style={{ marginLeft: 8 + depth * 18 }}>
-            <NameRow id={'name-' + b.id} label="Name" value={b.name} onChange={(v) => props.onWorld(withBody(world, { ...b, name: v }), 'rename-' + b.id)} />
+            <NameRow id={'name-' + b.id} label="Name" value={b.name} fallback={KIND_LABELS[b.kind]} onChange={(v) => props.onWorld(withBody(world, { ...b, name: v }), 'rename-' + b.id)} />
             {b.kind === 'plane' && (
               <>
                 <div className="row">
@@ -178,7 +170,8 @@ export function UniverseBrowser(props: {
                     placeholder="What kind of realm is it?"
                     onChange={(e) => props.onWorld(withBody(world, { ...b, note: e.target.value.slice(0, 2000) }), 'note-' + b.id)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur();
+                      if (e.key !== 'Escape' && e.key !== 'Enter') return;
+                      e.currentTarget.blur();
                       e.stopPropagation();
                     }}
                   />
@@ -193,16 +186,7 @@ export function UniverseBrowser(props: {
                 )}
                 {portals.map((p) => (
                   <div className="portal" key={p.id}>
-                    <input
-                      type="text"
-                      aria-label="Name of the portal"
-                      value={p.name}
-                      onChange={(e) => props.onWorld(withPortal(world, { ...p, name: e.target.value.slice(0, 200) }), 'portal-' + p.id)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur();
-                        e.stopPropagation();
-                      }}
-                    />
+                    <NameInput label="Name of the portal" value={p.name} fallback="Portal" onChange={(name) => props.onWorld(withPortal(world, { ...p, name }), 'portal-' + p.id)} />
                     <span className="quiet">leads to</span>
                     <select aria-label="Where the portal leads" value={p.to} onChange={(e) => props.onWorld(withPortal(world, { ...p, to: e.target.value }))}>
                       {others.map((r) => (
@@ -263,12 +247,13 @@ export function UniverseBrowser(props: {
             Star-system maps arrive in a later milestone. Until then a star system is this list: pick a planet or a moon to
             open its map.
           </p>
-          <NameRow id={'name-' + s.id} label="Name" value={s.name} onChange={(v) => props.onWorld(renameNode(world, s.id, v), 'rename-' + s.id)} />
+          <NameRow id={'name-' + s.id} label="Name" value={s.name} fallback="System" onChange={(v) => props.onWorld(withSystem(world, { ...s, name: v }), 'rename-' + s.id)} />
           <NameRow
             id={'star-' + s.id}
             label="Star"
             value={s.star.name}
-            onChange={(v) => props.onWorld(withSystem(world, { ...s, star: { ...s.star, name: v.slice(0, 200) } }), 'star-' + s.id)}
+            fallback="Sun"
+            onChange={(v) => props.onWorld(withSystem(world, { ...s, star: { ...s.star, name: v } }), 'star-' + s.id)}
           />
           <div className="row">
             <label htmlFor={'starkind-' + s.id}>Star colour</label>
@@ -332,7 +317,7 @@ export function UniverseBrowser(props: {
                       Galaxy and universe maps arrive in a later milestone. Until then the world is this list of star systems
                       and planes.
                     </p>
-                    <NameRow id="world-name" label="Name" value={world.name} onChange={(v) => props.onWorld({ ...world, name: v.slice(0, 200) }, 'world-name')} />
+                    <NameRow id="world-name" label="Name" value={world.name} fallback="Untitled world" onChange={(v) => props.onWorld({ ...world, name: v }, 'world-name')} />
                     <div className="node-actions">
                       <button
                         type="button"
