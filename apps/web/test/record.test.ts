@@ -206,6 +206,8 @@ describe('file names', () => {
     expect(recordingName({ ...world, name: '???' }, '  ', { from: 0, to: 9 }, 'gif')).toBe('world-years-0-9.gif');
     expect(recordingName({ ...world, name: 'a/b\\c:d' }, 'Ünder Wörld!', null, 'webm')).toBe('a-b-c-d-ünder-wörld.webm');
     expect(recordingName(world, 'The Nine Lamps', null, 'webm')).toBe('the-nine-lamps.webm');
+    expect(recordingName({ ...world, name: 'The World of Veseth' }, 'Veseth', { from: 0, to: 200 }, 'webm')).toBe('the-world-of-veseth-years-0-200.webm');
+    expect(recordingName({ ...world, name: 'Vesethia' }, 'Veseth', null, 'gif')).toBe('vesethia-veseth.gif');
     const long = recordingName({ ...world, name: 'x'.repeat(300) }, 'y'.repeat(300), { from: 0, to: 1000 }, 'webm');
     expect(long.length).toBeLessThanOrEqual(80 + 5);
     expect(long.endsWith('-years-0-1000.webm')).toBe(true);
@@ -240,7 +242,7 @@ describe('GIF frames', () => {
     // Every threshold once, evenly spread about zero.
     expect(new Set(BAYER).size).toBe(64);
     expect([...BAYER].reduce((s, v) => s + v, 0)).toBeCloseTo(0);
-    const map = new PaletteMap([[96, 96, 96], [160, 160, 160]]);
+    const map = new PaletteMap([[120, 120, 120], [136, 136, 136]]);
     const grey = new Uint8ClampedArray(64 * 4).fill(128);
     const flat = new Uint8Array(64), dotted = new Uint8Array(64), again = new Uint8Array(64);
     indexFrame(grey, 8, 8, map, false, null, flat);

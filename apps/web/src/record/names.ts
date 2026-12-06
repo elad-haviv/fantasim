@@ -17,7 +17,9 @@ export function recordingName(world: WorldFile, bodyName: string, years: { from:
   const year = (y: number) => (y < 0 ? `minus-${-y}` : String(y));
   const when = !years ? '' : years.from === years.to ? `year-${year(years.from)}` : `years-${year(years.from)}-${year(years.to)}`;
   const tail = when ? `-${when}` : '';
-  let head = [w, b && b !== w && b !== 'world' ? b : ''].filter(Boolean).join('-');
+  // "The World of Veseth" already names the planet Veseth: it is not said twice.
+  const said = `-${w}-`.includes(`-${b}-`);
+  let head = [w, b && !said && b !== 'world' ? b : ''].filter(Boolean).join('-');
   if (head.length + tail.length > MAX_NAME) head = [...head].slice(0, Math.max(8, MAX_NAME - tail.length)).join('').replace(/-+$/, '');
   return `${head}${tail}.${format}`;
 }

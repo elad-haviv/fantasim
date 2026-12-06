@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
   packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
@@ -13,7 +13,6 @@ import { TimeBar } from './history/TimeBar';
 import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type HistoryOverlay } from './history/cellData';
 import { Narrative } from './narrative/Narrative';
 import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
-import { RecordPanel } from './record/RecordPanel';
 import type { FrameHost } from './record/frame';
 import { MarkCard } from './marks/MarkCard';
 import { MarksPanel } from './marks/MarksPanel';
@@ -26,6 +25,9 @@ import { autosave, autosaveNow, downloadWorld, loadAutosave, loadPrefs, savePref
 import { focusables, isTyping } from './keys';
 import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
+
+// The Record panel and its encoders are fetched when the panel is first opened.
+const RecordPanel = lazy(() => import('./record/RecordPanel').then((m) => ({ default: m.RecordPanel })));
 
 /** What can be laid over the map: the land's own overlays, and the history's, which follow the year. */
 type Overlay = 'none' | 'height' | 'biome' | 'water' | HistoryOverlay;
@@ -948,6 +950,7 @@ export function App() {
       </footer>
 
       {recordOpen && (
+        <Suspense fallback={null}>
         <RecordPanel
           world={world}
           bodyName={body.name}
@@ -966,6 +969,7 @@ export function App() {
           onBusy={setRecording}
           onClose={() => setRecordOpen(false)}
         />
+        </Suspense>
       )}
 
       {keysOpen && (

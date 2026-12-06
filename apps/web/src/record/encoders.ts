@@ -42,9 +42,10 @@ export function videoBitrate(width: number, height: number, fps: number): number
 /** What the finished file is likely to weigh, in bytes. A guide, not a promise: a still camera compresses far better than a moving one. */
 export function estimateBytes(format: RecordFormat, s: VideoSpec, moving: boolean): number {
   const seconds = s.frames / s.fps;
-  // An encoder asked for a bit rate spends less on pictures that change little.
-  if (format !== 'gif') return (videoBitrate(s.width, s.height, s.fps) / 8) * seconds * (moving ? 0.75 : 0.3);
-  return s.width * s.height * (0.22 + (s.frames - 1) * (moving ? 0.2 : 0.035));
+  // Measured on the atlas style: a moving camera spends about the bit rate asked for, a still one a little less.
+  if (format !== 'gif') return (videoBitrate(s.width, s.height, s.fps) / 8) * seconds * (moving ? 1 : 0.8);
+  // A GIF frame that moves is a whole new picture; with the camera still only the pixels that changed are kept.
+  return s.width * s.height * (0.25 + (s.frames - 1) * (moving ? 0.25 : 0.005));
 }
 
 const VP9 = (w: number, h: number, fps: number) => {

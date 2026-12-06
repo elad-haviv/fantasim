@@ -212,3 +212,16 @@ encyclopaedia all come later. See the design document for the plan.
 ## Deploying
 
 The app is a static site. `Dockerfile` builds it and serves it with nginx on port 80.
+
+## Recording an animation
+
+Record, on the time bar (Shift R), makes a video (WebM, or MP4 where the browser can encode H.264) or a GIF of any
+stretch of years, with the camera held still, turning slowly, or moving between two saved positions.
+
+A recording is not a capture of the screen. `apps/web/src/record` works out which year and which camera each frame
+has (`schedule.ts`, `camera.ts`), waits for that year's view from the history worker, and asks the map to draw the
+frame at the chosen size with its own renderer and ink code (`FrameHost` in `MapView.tsx`), so the frames are the same
+on a slow machine as on a fast one. While a clip is made the live map's canvas is lent to the recording and the app is
+locked; nothing of the app's state (year, camera, playing) is changed. Video goes through WebCodecs and a muxer
+(`webm-muxer`, `mp4-muxer`), or through the browser's own recorder where WebCodecs is missing (timing then is close,
+not exact); GIFs are made in a worker with `gifenc`. All three are loaded only when the panel is opened.

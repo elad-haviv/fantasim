@@ -412,7 +412,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .rec-key span { color: var(--grey); font-variant-numeric: tabular-nums; }
 .rec-note { color: var(--grey); font-size: 13.5px; clear: both; }
 .rec-warn { color: #8a2c14; background: #fbeee4; border: 1px solid #e6c3ad; border-radius: 6px; padding: 6px 9px; font-size: 13.5px; clear: both; }
-.rec-sum { border-top: 1px solid var(--line); padding-top: 8px; font-variant-numeric: tabular-nums; }
+.rec-sum { font-variant-numeric: tabular-nums; }
 .rec-lead { font: 600 17px var(--serif); font-variant-numeric: tabular-nums; }
 .rec-actions { display: flex; gap: 8px; align-items: center; }
 .rec-actions .primary { min-width: 110px; }
@@ -429,3 +429,5 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
   .rec-curtain { padding: 16px; place-items: start center; }
   .rec-frame { max-height: 34vh; }
 }
+/* The Record button stays in reach however far the panel's choices scroll. */
+.rec-foot { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: -14px; margin: 0 -14px -14px; padding: 8px 14px 12px; background: var(--card); border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }

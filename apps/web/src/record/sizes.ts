@@ -66,6 +66,8 @@ export function shrink(size: FrameSize, factor: number): FrameSize {
 export const GIF_MAX_FPS = 30;
 /** Frames times pixels a GIF may have before it is made smaller. About 430 frames of 960 by 540. */
 export const GIF_PIXEL_BUDGET = 225_000_000;
+/** With the camera held still a GIF keeps only the pixels that change from frame to frame, so it may be this many times longer. */
+export const GIF_STILL_BONUS = 8;
 /** A GIF is never made narrower than this to fit; a clip that still does not fit is refused. */
 export const GIF_MIN_WIDTH = 320;
 

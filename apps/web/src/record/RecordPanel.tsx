@@ -9,7 +9,7 @@ import type { FrameHost } from './frame';
 import { recordingName, type RecordFormat } from './names';
 import { Cancelled, record } from './recorder';
 import { FPS_CHOICES, MAX_FRAMES, clockText, frameSchedule, sizeText } from './schedule';
-import { GIF_MAX_FPS, SIZE_CHOICES, frameSize, gifFit, type SizePreset } from './sizes';
+import { GIF_MAX_FPS, GIF_PIXEL_BUDGET, GIF_STILL_BONUS, SIZE_CHOICES, frameSize, gifFit, type SizePreset } from './sizes';
 
 type MapOverlay = 'none' | 'height' | 'biome' | 'water' | HistoryOverlay;
 
@@ -135,7 +135,11 @@ export function RecordPanel(props: RecordPanelProps) {
     [from, to, s.yearsPerSecond, fps, s.stillSeconds],
   );
   const asked = useMemo(() => frameSize(s.size, screen), [s.size, screen]);
-  const fit = useMemo(() => (s.format === 'gif' ? gifFit(asked, schedule.frames) : { size: asked, reduced: false, ok: true }), [s.format, asked, schedule.frames]);
+  const moving = s.camera === 'spin' ? s.degrees !== 0 : s.camera === 'path';
+  const fit = useMemo(
+    () => (s.format === 'gif' ? gifFit(asked, schedule.frames, GIF_PIXEL_BUDGET * (moving ? 1 : GIF_STILL_BONUS)) : { size: asked, reduced: false, ok: true }),
+    [s.format, asked, schedule.frames, moving],
+  );
   const size = fit.size;
 
   // What this browser can encode at this size. Asked again when the size or rate changes: an encoder may take 720p and not 4K.
@@ -150,7 +154,6 @@ export function RecordPanel(props: RecordPanelProps) {
 
   const plan: CameraPlan | null =
     s.camera === 'spin' ? { kind: 'spin', degrees: s.degrees } : s.camera === 'path' ? (s.start && s.end ? { kind: 'path', start: s.start, end: s.end, easing: s.easing } : null) : { kind: 'still' };
-  const moving = s.camera === 'spin' ? s.degrees !== 0 : s.camera === 'path';
   const estimate = estimateBytes(s.format, { width: size.width, height: size.height, fps, frames: schedule.frames }, moving);
   const tooLong = schedule.frames >= MAX_FRAMES;
   const here: CameraKey = { lon: props.view.lon, lat: props.view.lat, zoom: props.view.zoom };
@@ -403,7 +406,7 @@ export function RecordPanel(props: RecordPanelProps) {
                   {s.fps > GIF_MAX_FPS && <p className="rec-note">A GIF is made at {GIF_MAX_FPS} frames a second at most; browsers play faster ones slowly.</p>}
                   {fit.reduced && fit.ok && (
                     <p className="rec-warn" role="status">
-                      A GIF this long would be very large at {asked.width} × {asked.height}, so it will be made at {size.width} × {size.height}. A lower frame rate, a smaller size or fewer years keeps it sharper; video has no such limit.
+                      A GIF this long would be very large at {asked.width} × {asked.height}, so it will be made at {size.width} × {size.height}. A lower frame rate, fewer years or a camera held still keeps it sharper; video has no such limit.
                     </p>
                   )}
                 </>
@@ -479,14 +482,16 @@ export function RecordPanel(props: RecordPanelProps) {
               <p className="rec-note">Map shape: {PROJECTIONS.find((p) => p.value === props.view.proj)?.label ?? props.view.proj}. It stays the same through the clip.</p>
             </fieldset>
 
-            <p className="rec-sum">
-              {clockText(schedule.seconds)} · {schedule.frames} {schedule.frames === 1 ? 'frame' : 'frames'} · {size.width} × {size.height} · about <b>{sizeText(estimate)}</b>
-            </p>
-            {blocked && route?.how !== 'none' && <p className="rec-warn">{blocked}</p>}
-            <div className="rec-actions">
-              <button type="button" className="primary" disabled={!!blocked} onClick={start}>
-                Record
-              </button>
+            <div className="rec-foot">
+              <p className="rec-sum">
+                {clockText(schedule.seconds)} · {schedule.frames} {schedule.frames === 1 ? 'frame' : 'frames'} · {size.width} × {size.height} · about <b>{sizeText(estimate)}</b>
+              </p>
+              {blocked && route?.how !== 'none' && <p className="rec-warn">{blocked}</p>}
+              <div className="rec-actions">
+                <button type="button" className="primary" disabled={!!blocked} onClick={start}>
+                  Record
+                </button>
+              </div>
             </div>
           </div>
         )}

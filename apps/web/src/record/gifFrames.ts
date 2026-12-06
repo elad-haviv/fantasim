@@ -36,8 +36,9 @@ export class PaletteMap {
     const n = this.colours.length;
     this.flat = new Int32Array(n * 3);
     this.colours.forEach((c, i) => this.flat.set([c[0], c[1], c[2]], i * 3));
-    // 256 colours spread evenly over the colour cube would be about 40 apart; a palette fitted to a map sits closer.
-    this.spread = Math.min(40, Math.max(8, 255 / Math.cbrt(Math.max(n, 2)) * 0.6));
+    // 256 colours spread evenly over the colour cube would be about 40 apart; a palette fitted to a map sits far
+    // closer where the map's colours are, so the pattern is kept faint: enough to break up bands in the sea and the paper.
+    this.spread = Math.min(40, Math.max(6, (255 / Math.cbrt(Math.max(n, 2))) * 0.3));
   }
 
   nearest(r: number, g: number, b: number): number {
