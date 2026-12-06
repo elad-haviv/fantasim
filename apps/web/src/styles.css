@@ -383,3 +383,51 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 /* The card fits the smallest supported screen whole; only a shorter window makes it scroll. */
 @media (max-height: 740px) { .mark-card { max-height: calc(100% - 120px); overflow-y: auto; } }
 @media (prefers-reduced-motion: reduce) { .busy::before, .scrub-todo.busy { animation: none; } }
+
+/* Recording: the button on the time bar, the panel, and the curtain over the app while a clip is made. */
+.tb-record { display: inline-flex; align-items: center; gap: 7px; min-height: 32px; flex: none; margin-left: 4px; }
+.tb-record i { width: 10px; height: 10px; border-radius: 50%; background: #b3261e; }
+.tb-record.on { background: var(--ink); border-color: var(--ink); color: #fff8ea; }
+.tb-record.on:hover:not(:disabled) { background: #43352a; border-color: #43352a; }
+.timebar.idle .tb-record { margin-left: auto; }
+.rec-panel { position: fixed; right: 12px; bottom: 104px; z-index: 9; width: 348px; max-height: calc(100vh - 176px); display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; box-shadow: 0 8px 32px rgba(60, 40, 10, 0.28); font-size: 14.5px; }
+.rec-panel > header { display: flex; justify-content: space-between; align-items: center; padding: 10px 14px 8px; border-bottom: 1px solid var(--line); }
+.rec-panel h2 { font-size: 20px; }
+.rec-panel > header button { min-height: 32px; }
+.rec-body { padding: 10px 14px 14px; overflow: auto; display: flex; flex-direction: column; gap: 8px; }
+.rec-panel fieldset { border: 0; border-top: 1px solid var(--line); margin: 0; padding: 8px 0 2px; display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.rec-panel fieldset:first-of-type { border-top: 0; padding-top: 0; }
+.rec-panel legend { padding: 0; font: 600 15.5px var(--serif); float: left; width: 100%; margin-bottom: 2px; }
+.rec-row { display: flex; align-items: center; gap: 8px; min-height: 34px; clear: both; }
+.rec-row > label { flex: none; color: var(--grey); }
+.rec-row > label:first-child { min-width: 64px; }
+.rec-row select, .rec-row input[type='text'] { flex: 1; min-width: 0; }
+.rec-row input[type='number'] { width: 78px; min-height: 34px; padding: 0 6px 0 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); font: inherit; color: inherit; }
+.rec-row > span { color: var(--grey); }
+.rec-small { min-height: 32px; padding: 0 10px; }
+.rec-tick { display: flex; align-items: center; gap: 8px; min-height: 30px; clear: both; }
+.rec-tick input:disabled + span { color: var(--grey); opacity: 0.7; }
+.rec-key { display: flex; align-items: center; gap: 10px; clear: both; }
+.rec-key button { min-height: 32px; flex: none; width: 92px; padding: 0; }
+.rec-key span { color: var(--grey); font-variant-numeric: tabular-nums; }
+.rec-note { color: var(--grey); font-size: 13.5px; clear: both; }
+.rec-warn { color: #8a2c14; background: #fbeee4; border: 1px solid #e6c3ad; border-radius: 6px; padding: 6px 9px; font-size: 13.5px; clear: both; }
+.rec-sum { font-variant-numeric: tabular-nums; }
+.rec-lead { font: 600 17px var(--serif); font-variant-numeric: tabular-nums; }
+.rec-actions { display: flex; gap: 8px; align-items: center; }
+.rec-actions .primary { min-width: 110px; }
+.rec-panel progress { width: 100%; height: 12px; accent-color: var(--accent); }
+.rec-preview { width: 100%; max-height: 240px; object-fit: contain; background: #1b1612; border-radius: 6px; display: block; }
+.rec-download { display: inline-flex; align-items: center; justify-content: center; min-height: 34px; min-width: 110px; padding: 0 14px; border-radius: 6px; background: var(--accent); color: var(--accent-ink); font-weight: 600; text-decoration: none; }
+.rec-download:hover { background: #8d4628; }
+.rec-file { color: var(--grey); font-size: 13px; overflow-wrap: anywhere; }
+.rec-curtain { position: fixed; inset: 0; z-index: 8; background: rgba(27, 22, 18, 0.72); display: grid; place-items: center; padding: 24px 384px 24px 24px; }
+.rec-curtain.off { display: none; }
+.rec-stage { display: flex; flex-direction: column; align-items: center; gap: 12px; max-width: 100%; max-height: 100%; min-height: 0; color: #fff8ea; font-size: 15px; text-align: center; }
+.rec-frame { max-width: 100%; max-height: calc(100vh - 110px); width: auto; height: auto; border-radius: 4px; box-shadow: 0 10px 40px rgba(0, 0, 0, 0.5); background: #1b1612; }
+@media (max-width: 900px) {
+  .rec-curtain { padding: 16px; place-items: start center; }
+  .rec-frame { max-height: 34vh; }
+}
+/* The Record button stays in reach however far the panel's choices scroll. */
+.rec-foot { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: -14px; margin: 0 -14px -14px; padding: 8px 14px 12px; background: var(--card); border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }

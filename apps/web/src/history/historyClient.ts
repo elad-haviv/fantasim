@@ -35,6 +35,8 @@ export class HistoryClient {
   /** The view request the worker is on, and the year wanted after it. */
   private asked: number | null = null;
   private wanted: number | null = null;
+  /** Years asked for with `viewAt`, by request: each one is answered, whatever else is asked meanwhile. */
+  private waiting = new Map<number, { resolve: (view: YearView) => void; reject: (err: Error) => void }>();
 
   constructor(private on: HistoryListener, make: () => HistoryWorker = realWorker) {
     this.worker = make();
@@ -45,8 +47,15 @@ export class HistoryClient {
       if (m.type === 'begun') this.on.onBegun?.(m.fields, this.key);
       else if (m.type === 'progress') this.on.onProgress(m.progress, this.key);
       else if (m.type === 'done') this.on.onHistory(m.history, this.key);
-      else if (m.type === 'error') this.on.onError(m.message, this.key);
-      else if (m.type === 'view') {
+      else if (m.type === 'error') {
+        this.giveUp(m.message);
+        this.on.onError(m.message, this.key);
+      } else if (m.type === 'view') {
+        const one = this.waiting.get(m.req);
+        if (one) {
+          this.waiting.delete(m.req);
+          return one.resolve(m.view);
+        }
         if (m.req !== this.asked) return;
         this.asked = null;
         const next = this.wanted;
@@ -60,12 +69,14 @@ export class HistoryClient {
     this.worker.onerror = (e) => {
       if (!this.live) return;
       this.asked = this.wanted = null;
+      this.giveUp(e.message || 'The history worker stopped.');
       this.on.onError(e.message || 'The history worker stopped.', this.key);
     };
   }
 
   /** Begin a new history. Whatever was running is dropped. */
   start(terrain: SimTerrain, settings: SimSettings, key: string) {
+    this.giveUp('The history was run again.');
     this.job++;
     this.key = key;
     this.live = true;
@@ -85,6 +96,26 @@ export class HistoryClient {
     else this.ask(year);
   }
 
+  /**
+   * One year, as a promise: every call is answered with exactly the year it asked for, in the order asked. For work
+   * that must not show a stale year, such as recording frame by frame. It does not move the year on show (`onView` is
+   * not called). Rejects when there is no history, or when the history is dropped or run again before the answer.
+   */
+  viewAt(year: number): Promise<YearView> {
+    if (!this.live) return Promise.reject(new Error('There is no history to read.'));
+    return new Promise((resolve, reject) => {
+      const req = this.nextReq++;
+      this.waiting.set(req, { resolve, reject });
+      this.worker.postMessage({ type: 'view', job: this.job, req, year });
+    });
+  }
+
+  private giveUp(why: string) {
+    const all = [...this.waiting.values()];
+    this.waiting.clear();
+    for (const w of all) w.reject(new Error(why));
+  }
+
   private ask(year: number) {
     this.asked = this.nextReq++;
     this.worker.postMessage({ type: 'view', job: this.job, req: this.asked, year });
@@ -96,11 +127,13 @@ export class HistoryClient {
     this.live = false;
     this.job++;
     this.asked = this.wanted = null;
+    this.giveUp('The history was dropped.');
     this.worker.postMessage({ type: 'drop', job: this.job });
   }
 
   dispose() {
     this.live = false;
+    this.giveUp('The history was dropped.');
     this.worker.terminate();
   }
 }

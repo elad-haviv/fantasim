@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
   packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
@@ -13,6 +13,7 @@ import { TimeBar } from './history/TimeBar';
 import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type HistoryOverlay } from './history/cellData';
 import { Narrative } from './narrative/Narrative';
 import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
+import type { FrameHost } from './record/frame';
 import { MarkCard } from './marks/MarkCard';
 import { MarksPanel } from './marks/MarksPanel';
 import { ToolHint, ToolStrip } from './marks/ToolStrip';
@@ -24,6 +25,9 @@ import { autosave, autosaveNow, downloadWorld, loadAutosave, loadPrefs, savePref
 import { focusables, isTyping } from './keys';
 import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
+
+// The Record panel and its encoders are fetched when the panel is first opened.
+const RecordPanel = lazy(() => import('./record/RecordPanel').then((m) => ({ default: m.RecordPanel })));
 
 /** What can be laid over the map: the land's own overlays, and the history's, which follow the year. */
 type Overlay = 'none' | 'height' | 'biome' | 'water' | HistoryOverlay;
@@ -101,6 +105,7 @@ const KEYS: [string, string][] = [
   [',  .', 'Step the year back or forward'],
   ['Home  End', 'First or last year of the history'],
   ['1  3', 'Map or Narrative workspace'],
+  ['Shift R', 'Record an animation of the years'],
   ['R', 'Reroll the planet'],
   ['F2', 'Rename the layer whose name has the focus'],
   ['[', 'Hide or show the settings'],
@@ -182,6 +187,10 @@ export function App() {
   const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
   const [fatal, setFatal] = useState<string | null>(null);
   const [keysOpen, setKeysOpen] = useState(false);
+  // The Record panel, the map's side of a recording, and whether one is being made: while it is, the app holds still.
+  const [recordOpen, setRecordOpen] = useState(false);
+  const [recording, setRecording] = useState(false);
+  const [frameHost, setFrameHost] = useState<FrameHost | null>(null);
   const [loaded, setLoaded] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const keysButton = useRef<HTMLButtonElement>(null);
@@ -411,8 +420,8 @@ export function App() {
     };
   }, [H.view, H.history, hoverCell, histOverlay]);
 
-  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks, H });
-  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks, H };
+  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks, H, recording });
+  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks, H, recording };
   // Keys that must work from anywhere, a text box included, and the keys of an open dialog. They are heard on the way
   // down, before a text box can keep a key to itself.
   useEffect(() => {
@@ -422,6 +431,14 @@ export function App() {
       const file = mod && !e.shiftKey && (k === 's' || k === 'o');
       // The browser's own "save page" and "open file" never come up over the app.
       if (file) e.preventDefault();
+      if (stateRef.current.recording) {
+        // A recording is being made: no key reaches the app. Tab and Enter still work the panel's Cancel button.
+        if (e.key !== 'Tab' && e.key !== 'Enter' && e.key !== ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+        }
+        return;
+      }
       if (stateRef.current.keysOpen) {
         // A dialog is open: nothing behind it hears a key.
         e.stopPropagation();
@@ -459,6 +476,7 @@ export function App() {
       const el = e.target as HTMLElement | null;
       const typing = isTyping(el);
       const { prefs: p, universe: uo, at } = stateRef.current;
+      if (stateRef.current.recording) return;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       // In a text box Ctrl Z and Ctrl Y undo the typing, as they do everywhere else.
@@ -478,6 +496,7 @@ export function App() {
         return;
       }
       if (typing) return;
+      if (k === 'r' && e.shiftKey) return e.preventDefault(), setRecordOpen((open) => !open);
       // The arrow keys belong to a slider that has the focus: they change its value, not the view.
       if ((e.key.startsWith('Arrow') || e.key === 'Home' || e.key === 'End') && el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return;
       if (uo !== null) {
@@ -553,7 +572,7 @@ export function App() {
         readFile(e.dataTransfer.files[0]);
       }}
     >
-      <header className="topbar">
+      <header className="topbar" inert={recording}>
         <div className="wordmark" title={`Fantasim ${APP_VERSION}`}>
           Fantasim
         </div>
@@ -612,7 +631,7 @@ export function App() {
       </header>
 
       {narrative && (
-        <div className="narrative-slot">
+        <div className="narrative-slot" inert={recording}>
           <Narrative
             history={H.history}
             terrain={H.terrain}
@@ -628,7 +647,7 @@ export function App() {
         </div>
       )}
       {/* The map stays in the page while another workspace is on show, so its shader is not built twice. */}
-      <div className="main" hidden={narrative}>
+      <div className="main" hidden={narrative} inert={recording}>
         {universeNode !== null ? (
           <UniverseBrowser
             world={world}
@@ -704,6 +723,7 @@ export function App() {
               onThumbs={setThumbs}
               onFps={setFps}
               onError={onMapError}
+              onRecorder={setFrameHost}
             />
           )}
 
@@ -875,9 +895,9 @@ export function App() {
         </div>
       </div>
 
-      <TimeBar />
+      <TimeBar onRecord={() => setRecordOpen((open) => !open)} recordOpen={recordOpen} locked={recording} />
 
-      <footer className="status">
+      <footer className="status" inert={recording}>
         <div className="readout">
           {hover ? (
             <>
@@ -928,6 +948,29 @@ export function App() {
           {fps !== null && <span title="Frame rate while the map was last being moved">{fps} fps</span>}
         </div>
       </footer>
+
+      {recordOpen && (
+        <Suspense fallback={null}>
+        <RecordPanel
+          world={world}
+          bodyName={body.name}
+          host={fatal ? null : frameHost}
+          view={prefs.view}
+          style={prefs.mapStyle}
+          clouds={prefs.clouds}
+          graticule={prefs.graticule}
+          contours={prefs.contours}
+          rivers={prefs.rivers}
+          overlay={prefs.overlay}
+          overlayAlpha={prefs.overlayAlpha}
+          places={prefs.places}
+          routes={prefs.routes}
+          marks={marks.data}
+          onBusy={setRecording}
+          onClose={() => setRecordOpen(false)}
+        />
+        </Suspense>
+      )}
 
       {keysOpen && (
         <div className="scrim" onClick={() => setKeysOpen(false)}>

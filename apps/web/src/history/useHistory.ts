@@ -34,6 +34,11 @@ export interface HistoryApi {
   setYear: (year: number) => void;
   /** The world in the current year. It follows `year` a moment later; null when there is no history to show. */
   view: YearView | null;
+  /**
+   * The world in any year, straight from the engine, without moving the year on show. Each call is answered with the
+   * year it asked for. Rejects when there is no history for the cells on show.
+   */
+  viewAt: (year: number) => Promise<YearView>;
   /** The planet's cells, when they are built and are the ones the history ran on. */
   terrain: Terrain | null;
   /** Show a place on the map and switch to the Map workspace. `zoom` is the least zoom to arrive at. */
@@ -71,7 +76,7 @@ export interface HistoryApi {
 
 const NOOP = () => undefined;
 export const NO_HISTORY: HistoryApi = {
-  history: null, fields: null, running: false, progress: null, year: 0, setYear: NOOP, view: null, terrain: null, focusOnMap: NOOP,
+  history: null, fields: null, running: false, progress: null, year: 0, setYear: NOOP, view: null, viewAt: () => Promise.reject(new Error('There is no history to read.')), terrain: null, focusOnMap: NOOP,
   status: 'none', staleWhy: null, span: null, canRun: false, run: NOOP, runMore: NOOP, runOn: NOOP,
   playing: false, setPlaying: NOOP, speed: 10, setSpeed: NOOP, step: 10, setStep: NOOP, stepBy: NOOP,
   selected: null, select: NOOP,
@@ -269,6 +274,7 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
     raf = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(raf);
   }, [playing]);
+  const viewAt = useCallback((y: number) => client.current?.viewAt(y) ?? Promise.reject(new Error('There is no history to read.')), []);
   const yearNow = useRef(year);
   yearNow.current = year;
   const stepBy = useCallback(
@@ -305,6 +311,7 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
       year,
       setYear,
       view: shown && view && view.cells.state.length === terrain!.mesh.n ? view : null,
+      viewAt,
       terrain,
       focusOnMap,
       status: !job ? 'none' : staleWhy ? 'stale' : running ? 'running' : 'ready',
@@ -324,6 +331,6 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
       selected,
       select: setSelected,
     }),
-    [shown, history, fields, running, progress, year, setYear, view, terrain, focusOnMap, job, staleWhy, span, run, runMore, runOn, playing, setPlaying, speed, setSpeed, step, setStep, stepBy, selected],
+    [shown, history, fields, running, progress, year, setYear, view, viewAt, terrain, focusOnMap, job, staleWhy, span, run, runMore, runOn, playing, setPlaying, speed, setSpeed, step, setStep, stepBy, selected],
   );
 }
