@@ -287,7 +287,7 @@ export function Chronicle(p: ChronicleProps) {
   }, [rows, first, last, L.top[first], L.top[last], p.followed, p.showYear, h, p.onOpen, p.onShowOnMap, onYear, h.renames]);
 
   return (
-    <div className="nv-chron" ref={box} onScroll={onScroll} tabIndex={0} onKeyDown={keys} aria-label="The chronicle. Scrolling moves through the years.">
+    <div className={p.showYear ? 'nv-chron zoomed' : 'nv-chron'} ref={box} onScroll={onScroll} tabIndex={0} onKeyDown={keys} aria-label="The chronicle. Scrolling moves through the years.">
       {rows.length === 0 ? (
         <div className="nv-chron-empty">{p.empty}</div>
       ) : (

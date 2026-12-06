@@ -101,6 +101,7 @@
 .nv-tag i { width: 10px; height: 10px; border-radius: 3px; background: var(--c); flex: none; }
 .nv-ev p { flex: 1; min-width: 0; max-width: 760px; font: var(--prose) / 1.62 var(--serif); }
 .nv-ev.major p { font-weight: 600; }
+.nv-chron.zoomed .nv-ev.major p { font-weight: 400; }
 .nv-name { color: var(--accent); cursor: pointer; text-decoration: underline; text-decoration-color: rgba(122, 59, 34, 0.35); text-underline-offset: 3px; border-radius: 3px; }
 .nv-name:hover { text-decoration-color: currentColor; background: rgba(122, 59, 34, 0.08); }
 .nv-name.followed { color: var(--focus); text-decoration-color: rgba(31, 95, 168, 0.5); font-weight: 600; }
@@ -144,7 +145,7 @@ button.nv-y:hover:not(:disabled) { background: transparent; text-decoration: und
 
 .nv-ch-pick { display: flex; align-items: flex-end; gap: 8px; flex-wrap: wrap; margin-bottom: 10px; }
 .nv-ch-pick label { display: grid; gap: 2px; font-size: var(--label); color: var(--grey); }
-.nv-ch-pick input { width: calc(84px * var(--fs)); padding: 0 8px; font-variant-numeric: tabular-nums; font-size: var(--body); }
+.nv-ch-pick input { width: calc(84px * var(--fs)); padding: 0 8px; font-variant-numeric: tabular-nums; font-size: var(--body); color: var(--ink); }
 .nv-ch-pick button { font-size: var(--small); padding: 0 10px; }
 .nv-ch-span { font: var(--body) / 1.5 var(--serif); margin-bottom: 8px; }
 .nv-ch-nums { margin: 0 0 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2px 12px; }
