@@ -4,8 +4,8 @@
  * no DOM, no React. Everything is derived from a `History` with the engine's readers.
  */
 import {
-  entityOf, eventText, nameOf, valueAt,
-  type EntityKind, type EventKind, type History, type SimEvent, type YearView,
+  DISCOVERY_KINDS, TRAITS, TRAIT_WORDS, entityOf, eventText, kinOf, nameOf, roleAt, titleAt, traitWords, valueAt,
+  type EntityKind, type EventKind, type Grudge, type History, type Person, type Role, type SimEvent, type YearView,
 } from '@fantasim/sim';
 
 // ---- kinds of event, as the reader sees them ----
@@ -14,9 +14,11 @@ export const CATEGORIES = [
   { id: 'places', label: 'Places', one: 'Place', color: '#4a7a36' },
   { id: 'realms', label: 'Realms', one: 'Realm', color: '#7a3b22' },
   { id: 'rulers', label: 'Rulers', one: 'Ruler', color: '#8c6a12' },
+  { id: 'lives', label: 'Lives', one: 'Life', color: '#c4688a' },
   { id: 'wars', label: 'Wars', one: 'War', color: '#b0312a' },
   { id: 'peoples', label: 'Peoples', one: 'People', color: '#22718a' },
   { id: 'faiths', label: 'Faiths', one: 'Faith', color: '#6b4fa0' },
+  { id: 'knowledge', label: 'Discoveries', one: 'Discovery', color: '#2b3a67' },
   { id: 'trade', label: 'Roads', one: 'Road', color: '#56606e' },
   { id: 'disasters', label: 'Disasters', one: 'Disaster', color: '#c05316' },
   { id: 'wonders', label: 'Wonders', one: 'Wonder', color: '#a8387a' },
@@ -32,7 +34,10 @@ const KIND_CATEGORY: Record<EventKind, CategoryId> = {
   'settlement-captured': 'wars', 'settlement-sacked': 'wars',
   'state-founded': 'realms', 'state-renamed': 'realms', 'state-union': 'realms', 'state-conquered': 'wars', 'state-collapsed': 'realms',
   'state-breakaway': 'realms', 'state-ended': 'realms', 'capital-moved': 'realms',
-  'ruler-succeeded': 'rulers', 'ruler-coup': 'rulers',
+  'ruler-succeeded': 'rulers', 'ruler-coup': 'rulers', 'succession-disputed': 'rulers', regency: 'rulers', 'dynasty-ended': 'rulers',
+  'heir-departed': 'rulers', restoration: 'rulers', 'law-written': 'realms',
+  'person-died': 'lives', wedding: 'lives', 'leader-challenged': 'lives',
+  discovery: 'knowledge', 'discovery-spread': 'knowledge', 'discovery-lost': 'knowledge',
   'war-declared': 'wars', battle: 'wars', 'war-ended': 'wars',
   'culture-split': 'peoples', 'culture-ended': 'peoples',
   'faith-founded': 'faiths', 'faith-adopted': 'faiths', 'faith-schism': 'faiths', 'faith-ended': 'faiths',
@@ -91,8 +96,18 @@ export class EventIndex {
       this.texts = [];
       this.byEntity.clear();
     }
+    const index = this.h.index, people = this.h.people;
     for (let i = this.done; i < ev.length; i++) {
-      for (const id of idsOf(ev[i])) {
+      const ids = idsOf(ev[i]);
+      // An event that names a person belongs to the thread of their house too.
+      let all = ids;
+      for (const id of ids) {
+        const ref = index[id];
+        if (!ref || ref.kind !== 'person') continue;
+        const fam = people[ref.idx].family;
+        if (!all.includes(fam) && !ids.includes(fam)) (all === ids ? (all = ids.slice()) : all).push(fam);
+      }
+      for (const id of all) {
         const l = this.byEntity.get(id);
         if (l) l.push(i);
         else this.byEntity.set(id, [i]);
@@ -109,7 +124,7 @@ export class EventIndex {
   text(i: number): string {
     return (this.texts[i] ??= eventText(this.h, this.h.events[i]).toLowerCase());
   }
-  /** Positions in `history.events` of the events an entity takes part in, in order. */
+  /** Positions in `history.events` of the events an entity takes part in, in order. A house takes part in whatever names one of its people. */
   of(id: string): number[] {
     return this.byEntity.get(id) ?? [];
   }
@@ -208,7 +223,8 @@ export function densityBins(events: readonly SimEvent[], picked: readonly number
 // ---- entities ----
 
 export const KIND_LABEL: Record<EntityKind, string> = {
-  settlement: 'Settlement', state: 'State', culture: 'People', faith: 'Faith', ruler: 'Ruler', war: 'War', landmark: 'Landmark',
+  settlement: 'Settlement', state: 'State', culture: 'People', faith: 'Faith', person: 'Person', family: 'House', war: 'War', landmark: 'Landmark',
+  discovery: 'Discovery',
 };
 
 export function kindOf(h: History, id: string): EntityKind | null {
@@ -220,7 +236,14 @@ export function lifespan(h: History, id: string): { from: number; to: number | n
   const e = entityOf(h, id);
   const k = kindOf(h, id);
   if (!e || !k) return null;
-  if (k === 'ruler') return { from: (e as { from: number }).from, to: (e as { to: number | null }).to };
+  if (k === 'person') {
+    const p = e as Person;
+    return { from: p.born, to: p.died ?? p.faded };
+  }
+  if (k === 'discovery') {
+    const d = h.discoveries[h.index[id].idx];
+    return { from: d.finds.length ? d.finds[0].year : h.year + 1, to: null };
+  }
   if (k === 'war') return { from: (e as { start: number }).start, to: (e as { end: number | null }).end };
   if (k === 'landmark') return { from: (e as { from: number }).from, to: null };
   return { from: (e as { founded: number }).founded, to: (e as { ended: number | null }).ended };
@@ -257,13 +280,31 @@ export interface Milestone {
   year: number;
   /** A short line; names are written as `[[id]]` (read it with `partsOf`). */
   text: string;
-  tone: 'begin' | 'end' | 'change' | 'war' | 'ruler';
+  tone: 'begin' | 'end' | 'change' | 'war' | 'ruler' | 'kin';
 }
 
 const L = (id: string) => `[[${id}]]`;
 const END_WORDS: Record<string, string> = {
   abandoned: 'abandoned', razed: 'razed in war', eruption: 'buried by an eruption', plague: 'emptied by plague', famine: 'emptied by famine',
   conquered: 'conquered', collapsed: 'fell apart', union: 'joined by union', died: 'died', deposed: 'was deposed', fell: 'fell with the realm',
+};
+
+const DEATH_WORDS: Record<string, string> = {
+  age: 'of old age', sickness: 'of a sickness', battle: 'in battle', plague: 'of the plague', killed: 'killed', executed: 'put to death', childbirth: 'in childbirth',
+};
+const ROLE_BEGIN: Record<Role, (of: string) => string> = {
+  ruler: (of) => `Took the throne${of ? ` of ${of}` : ''}`,
+  regent: (of) => `Became regent${of ? ` of ${of}` : ''}`,
+  heir: (of) => `Named heir${of ? ` to ${of}` : ''}`,
+  consort: (of) => `Became consort${of ? ` in ${of}` : ''}`,
+  leader: (of) => `Came to lead${of ? ` ${of}` : ' the camp'}`,
+  general: (of) => `Given command of the host${of ? ` of ${of}` : ''}`,
+  priest: (of) => `Began to preach${of ? ` ${of}` : ''}`,
+  founder: (of) => `Founded${of ? ` ${of}` : ' a new home'}`,
+  rebel: (of) => `Rose in revolt${of ? ` against ${of}` : ''}`,
+  inventor: (of) => `Worked out${of ? ` ${of}` : ' something new'}`,
+  explorer: (of) => `Went exploring${of ? ` and found the way to ${of}` : ''}`,
+  claimant: (of) => `Lived on as a claimant${of ? ` to ${of}` : ''}`,
 };
 
 function renames(names: { year: number; name: string }[], first: number): Milestone[] {
@@ -311,7 +352,7 @@ export function entityTimeline(h: History, id: string): Milestone[] {
       }
       for (let i = 0; i < st.rulerT.length; i += 2) {
         const v = st.rulerT[i + 1];
-        if (v >= 0) out.push({ year: st.rulerT[i], text: `${h.rulers[v].title} ${L(h.rulers[v].id)} took the throne`, tone: 'ruler' });
+        if (v >= 0) out.push({ year: st.rulerT[i], text: `${titleAt(h, h.people[v], st.rulerT[i])} ${L(h.people[v].id)} took the throne`, tone: 'ruler' });
       }
       for (const w of h.wars) {
         if (w.attacker !== id && w.defender !== id) continue;
@@ -341,10 +382,53 @@ export function entityTimeline(h: History, id: string): Milestone[] {
       if (g.ended !== null) out.push({ year: g.ended, text: 'Ended: no one was left who kept it', tone: 'end' });
       break;
     }
-    case 'ruler': {
-      const r = h.rulers[ref.idx];
-      out.push({ year: r.from, text: `Took the throne of ${L(r.state)}`, tone: 'begin' });
-      if (r.to !== null) out.push({ year: r.to, text: `Reign ended: ${END_WORDS[r.end ?? 'died']}`, tone: 'end' });
+    case 'person': {
+      const p = h.people[ref.idx];
+      const kin = [p.father, p.mother].filter(Boolean).map((k) => L(k!)).join(' and ');
+      out.push({ year: p.born, text: `Born${p.bornAt ? ` at ${L(p.bornAt)}` : ''}${kin ? `, child of ${kin}` : ''}`, tone: 'begin' });
+      for (let i = 2; i < p.homeT.length; i += 2) {
+        const v = p.homeT[i + 1];
+        if (v >= 0 && v !== p.homeT[i - 1]) out.push({ year: p.homeT[i], text: `Moved to ${L(h.settlements[v].id)}`, tone: 'change' });
+      }
+      p.spouses.forEach((s, k) => {
+        if ((p.weds[k] ?? p.born) > p.born) out.push({ year: p.weds[k], text: `Married ${L(s)}`, tone: 'kin' });
+      });
+      for (const c of p.children) {
+        const ch = h.people[h.index[c].idx];
+        out.push({ year: ch.born, text: `${ch.female ? 'A daughter' : 'A son'}, ${L(c)}, was born`, tone: 'kin' });
+      }
+      for (const r of p.roles) {
+        const of = r.of && h.index[r.of] ? L(r.of) : '';
+        out.push({ year: r.from, text: ROLE_BEGIN[r.role](of), tone: r.role === 'ruler' ? 'ruler' : 'change' });
+        if (r.to !== null && r.role === 'ruler' && r.end && r.end !== 'died') out.push({ year: r.to, text: `Reign over ${of} ended: ${END_WORDS[r.end]}`, tone: 'change' });
+      }
+      if (p.epithet && p.epithetYear !== null) out.push({ year: p.epithetYear, text: `Earned the name "${p.epithet}"`, tone: 'change' });
+      if (p.died !== null) out.push({ year: p.died, text: `Died, aged ${p.died - p.born}: ${DEATH_WORDS[p.cause ?? 'age']}`, tone: 'end' });
+      else if (p.faded !== null) out.push({ year: p.faded, text: 'The chronicle loses sight of them here', tone: 'end' });
+      break;
+    }
+    case 'family': {
+      const f = h.families[ref.idx];
+      out.push({
+        year: f.founded, tone: 'begin',
+        text: `Begins with ${L(f.founder)}${f.origin ? ` at ${L(f.origin)}` : ''}${f.parent ? `, a branch of ${L(f.parent)}` : ''}`,
+      });
+      for (const kid of h.families) if (kid.parent === id) out.push({ year: kid.founded, text: `${L(kid.id)} branched off under ${L(kid.founder)}`, tone: 'change' });
+      for (const m of f.members) {
+        const p = h.people[h.index[m].idx];
+        for (const r of p.roles) if (r.role === 'ruler' && r.of && h.index[r.of]) out.push({ year: r.from, text: `${L(m)} took the throne of ${L(r.of)}`, tone: 'ruler' });
+      }
+      for (const g of f.grudges) {
+        out.push({ year: g.since, text: `A grudge against ${L(g.against)}: ${g.cause}`, tone: 'war' });
+        if (g.settled !== null) out.push({ year: g.settled, text: `The grudge against ${L(g.against)} was laid to rest`, tone: 'change' });
+      }
+      if (f.ended !== null) out.push({ year: f.ended, text: 'The line passes out of the record', tone: 'end' });
+      break;
+    }
+    case 'discovery': {
+      const d = h.discoveries[ref.idx];
+      d.finds.forEach((f, k) => out.push({ year: f.year, text: `${k === 0 ? 'First worked out' : 'Worked out afresh'} by ${L(f.by)} at ${L(f.at)}`, tone: k === 0 ? 'begin' : 'change' }));
+      for (const y of d.lost) out.push({ year: y, text: 'Lost: the last town that knew it forgot it', tone: 'end' });
       break;
     }
     case 'war': {
@@ -375,14 +459,25 @@ export interface RulerEntry {
   from: number;
   to: number | null;
   end: string | null;
+  /** Id of the ruler's house. */
+  house: string;
 }
 
-/** A state's rulers in order of accession. */
+/** A state's reigns in order of accession. Someone who came back to the throne is listed once for each reign. */
 export function rulersOf(h: History, stateId: string): RulerEntry[] {
-  return h.rulers
-    .filter((r) => r.state === stateId)
-    .sort((a, b) => a.from - b.from)
-    .map((r) => ({ id: r.id, name: nameOf(h, r.id), title: r.title, from: r.from, to: r.to, end: r.end }));
+  const ref = h.index[stateId];
+  if (!ref || ref.kind !== 'state') return [];
+  const st = h.states[ref.idx];
+  const out: RulerEntry[] = [];
+  for (let i = 0; i < st.rulerT.length; i += 2) {
+    const v = st.rulerT[i + 1], from = st.rulerT[i];
+    if (v < 0) continue;
+    const p = h.people[v];
+    const role = p.roles.find((r) => r.role === 'ruler' && r.of === stateId && r.from === from);
+    const to = i + 2 < st.rulerT.length ? st.rulerT[i + 2] : st.ended;
+    out.push({ id: p.id, name: nameOf(h, p.id), title: titleAt(h, p, from), from, to: role ? role.to ?? to : to, end: role?.end ?? null, house: p.family });
+  }
+  return out;
 }
 
 export interface Fact {
@@ -443,14 +538,50 @@ export function entityFacts(h: History, id: string, view: YearView): { alive: bo
       if (ref.kind === 'faith') facts.push(...link('Holy site', h.faiths[ref.idx].holySite));
       break;
     }
-    case 'ruler': {
-      const r = h.rulers[ref.idx];
-      status = before ? `Not yet on the throne in year ${y}.` : after ? `Reign over by year ${y}: ${END_WORDS[r.end ?? 'died']} in ${r.to}.` : '';
-      const sv = view.states.find((x) => x.ruler?.id === id);
-      facts.push({ label: 'Title', value: sv?.ruler?.title ?? r.title }, ...link('Realm', r.state));
-      facts.push({ label: 'Reign', value: r.to === null ? `From ${r.from}` : `${r.from} to ${r.to} (${r.to - r.from} years)` });
-      if (!before && !after) facts.push({ label: 'On the throne', value: `${y - r.from} ${y - r.from === 1 ? 'year' : 'years'}` });
-      facts.push({ label: 'Known as', value: r.traits.join(' and ') });
+    case 'person': {
+      const p = h.people[ref.idx];
+      const who = p.female ? 'She' : 'He';
+      status = before ? `Not yet born in year ${y}. Born in ${p.born}.`
+        : p.died !== null && p.died <= y ? `${who} died in ${p.died}, aged ${p.died - p.born}: ${DEATH_WORDS[p.cause ?? 'age']}.`
+        : after ? `The chronicle loses sight of ${p.female ? 'her' : 'him'} after ${p.faded}.` : '';
+      const at = Math.max(p.born, Math.min(y, (span.to ?? Infinity) - 1));
+      const role = roleAt(p, at);
+      if (!before && !after) facts.push({ label: 'Age', value: String(y - p.born) });
+      if (!before) {
+        const title = titleAt(h, p, at, role);
+        if (role && role.of && h.index[role.of]) facts.push({ label: after ? 'Was last' : 'Is', value: title, note: `of ${nameOf(h, role.of, at)}, since ${role.from}` });
+        else facts.push({ label: after ? 'Was last' : 'Is', value: title });
+        const home = valueAt(p.homeT, at);
+        if (home >= 0) facts.push(...link(after ? 'Last home' : 'Home', h.settlements[home].id));
+      }
+      facts.push(...link('House', p.family));
+      facts.push({ label: 'Born', value: `Year ${p.born}` }, ...link('Born at', p.bornAt), ...link('People', p.culture), ...link('Faith', p.faith));
+      const words = traitWords(p.traits, 3);
+      if (words.length) facts.push({ label: 'Known as', value: words.join(', ') });
+      break;
+    }
+    case 'family': {
+      const f = h.families[ref.idx];
+      status = before ? `Not yet begun in year ${y}. It begins in ${f.founded}.` : after ? `The line passes out of the record in ${f.ended}.` : '';
+      const living = view.people.filter((p) => p.family === id);
+      const born = f.members.filter((m) => h.people[h.index[m].idx].born <= y).length;
+      facts.push(...link('Founder', f.founder), { label: 'Began', value: `Year ${f.founded}` }, ...link('Began at', f.origin), ...link('Branch of', f.parent));
+      if (!before) facts.push({ label: 'Living', value: `${living.length} of ${born} on record` });
+      for (const p of living) if (p.role === 'ruler' && p.state) facts.push({ label: 'Holds', value: nameOf(h, p.state, y), id: p.state, note: `under ${p.name}` });
+      break;
+    }
+    case 'discovery': {
+      const d = h.discoveries[ref.idx];
+      const v = view.discoveries.find((x) => x.id === id);
+      status = !v || v.year === null ? `Nobody has worked it out by year ${y}.` : v.known === 0 ? `Nobody knows it in year ${y}: it has been lost.` : '';
+      if (v && v.year !== null) {
+        facts.push({ label: 'First found', value: `Year ${v.year}` }, ...link('Found by', v.by), ...link('Found at', v.at));
+        facts.push({ label: 'Known in', value: `${num(v.known)} of ${num(view.settlements.length)} settlements` });
+        const again = d.finds.filter((f) => f.year <= y).length - 1;
+        if (again > 0) facts.push({ label: 'Found afresh', value: `${again} ${again === 1 ? 'time' : 'times'}`, note: 'by people who had not heard of it' });
+        const lost = d.lost.filter((l) => l <= y);
+        if (lost.length) facts.push({ label: 'Lost', value: lost.map((l) => `year ${l}`).join(', ') });
+      }
       break;
     }
     case 'war': {
@@ -481,9 +612,17 @@ export function describe(h: History, id: string, view: YearView): string {
     return v ? `${cap(v.rank)}${v.state ? ` of ${nameOf(h, v.state, view.year)}` : ''}` : 'Settlement';
   }
   if (ref.kind === 'state') return cap(view.states.find((x) => x.id === id)?.tier ?? 'State');
-  if (ref.kind === 'ruler') {
-    const r = h.rulers[ref.idx];
-    return `${view.states.find((x) => x.ruler?.id === id)?.ruler?.title ?? r.title} of ${nameOf(h, r.state, Math.max(r.from, Math.min(view.year, r.to ?? view.year)))}`;
+  if (ref.kind === 'person') {
+    const p = h.people[ref.idx];
+    const at = Math.max(p.born, Math.min(view.year, (p.died ?? p.faded ?? Infinity) - 1));
+    const role = roleAt(p, at);
+    const title = titleAt(h, p, at, role);
+    const span = `${p.born} to ${p.died ?? (p.faded !== null ? 'unknown' : 'now')}`;
+    return `${title}${role && role.of && h.index[role.of] ? ` of ${nameOf(h, role.of, at)}` : ''}, ${span}`;
+  }
+  if (ref.kind === 'family') {
+    const f = h.families[ref.idx];
+    return `House, begun in ${f.founded}${f.ended !== null ? `, ended ${f.ended}` : ''}`;
   }
   if (ref.kind === 'landmark') return cap(h.landmarks[ref.idx].kind.replace('-', ' '));
   return KIND_LABEL[ref.kind];
@@ -504,32 +643,206 @@ export function cellOf(h: History, id: string, year: number): number {
       const c = valueAt(st.capitalT, Math.max(st.founded, Math.min(year, (st.ended ?? Infinity) - 1)));
       return c >= 0 ? h.settlements[c].cell : -1;
     }
-    case 'ruler': return cellOf(h, h.rulers[ref.idx].state, year);
+    case 'person': {
+      const p = h.people[ref.idx];
+      const home = valueAt(p.homeT, Math.max(p.born, year));
+      return home >= 0 ? h.settlements[home].cell : p.cell;
+    }
+    case 'family': {
+      const f = h.families[ref.idx];
+      return f.origin && h.index[f.origin] ? h.settlements[h.index[f.origin].idx].cell : -1;
+    }
+    case 'discovery': {
+      const d = h.discoveries[ref.idx];
+      return d.finds.length && d.finds[0].year <= year ? cellOf(h, d.finds[0].at, year) : -1;
+    }
     case 'war': return cellOf(h, h.wars[ref.idx].defender, year);
   }
 }
 
 // ---- the cast ----
 
+export const CAST_MODES = ['rulers', 'notable'] as const;
+export type CastMode = (typeof CAST_MODES)[number];
+
 export interface CastMember {
-  /** The ruler's id. */
+  /** The person's id. */
   id: string;
   name: string;
   title: string;
-  state: string;
+  role: Role | null;
+  /** The state they rule or live in, if any, and its name. */
+  state: string | null;
   stateName: string;
+  /** Where they live, for someone outside any state. */
+  homeName: string;
   hue: number;
-  /** Years on the throne so far. */
+  age: number;
+  /** For a ruler: years on the throne so far. */
   years: number;
+  /** People of their state. */
   pop: number;
+  house: string;
 }
 
-/** The living rulers of a year, the ruler of the most populous state first. */
-export function castAt(view: YearView): CastMember[] {
-  return view.states
-    .filter((s) => s.ruler)
-    .map((s) => ({ id: s.ruler!.id, name: s.ruler!.name, title: s.ruler!.title, state: s.id, stateName: s.name, hue: s.hue, years: view.year - s.ruler!.from, pop: s.pop }))
-    .sort((a, b) => b.pop - a.pop || (a.id < b.id ? -1 : 1));
+/**
+ * The cast of a year. `rulers`: whoever sits on a throne, the ruler of the most populous state
+ * first. `notable`: every living person the chronicle tracks, the most prominent first.
+ */
+export function castAt(view: YearView, mode: CastMode = 'rulers'): CastMember[] {
+  const states = new Map(view.states.map((s) => [s.id, s]));
+  const reign = new Map(view.states.filter((s) => s.ruler).map((s) => [s.ruler!.id, s]));
+  const out: CastMember[] = [];
+  for (const p of view.people) {
+    const rs = reign.get(p.id);
+    if (mode === 'rulers' && !rs) continue;
+    const st = rs ?? (p.state ? states.get(p.state) : undefined);
+    out.push({
+      id: p.id, name: p.name, title: rs ? rs.ruler!.title : p.title, role: rs ? 'ruler' : p.role, state: st ? st.id : null, stateName: st ? st.name : '',
+      homeName: p.home ? view.settlements.find((s) => s.id === p.home)?.name ?? '' : '', hue: st ? st.hue : 0.09, age: p.age,
+      years: rs ? view.year - rs.ruler!.from : 0, pop: st ? st.pop : 0, house: p.family,
+    });
+  }
+  if (mode === 'rulers') out.sort((a, b) => b.pop - a.pop || (a.id < b.id ? -1 : 1));
+  return out;
+}
+
+// ---- kin ----
+
+export interface KinCard {
+  id: string;
+  name: string;
+  female: boolean;
+  born: number;
+  /** The year they died, or null: alive, or lost sight of. */
+  died: number | null;
+  /** A word or two: "Queen", "Heir". Empty for kin with no office. */
+  note: string;
+}
+
+/** A person as a small card for a family tree, as they were in a year (or at the end of their life). */
+export function kinCard(h: History, id: string, year: number): KinCard {
+  const p = h.people[h.index[id].idx];
+  const at = Math.max(p.born, Math.min(year, (p.died ?? p.faded ?? Infinity) - 1));
+  // What they are best remembered as: the weightiest role they ever held up to then.
+  let best: Role | null = null;
+  for (const r of p.roles) if (r.from <= at && (best === null || ROLE_WEIGHT[r.role] < ROLE_WEIGHT[best])) best = r.role;
+  const note = best === 'ruler' ? titleAt(h, p, at, p.roles.filter((r) => r.role === 'ruler' && r.from <= at).pop()!) : best ? ROLE_NOTE[best] : '';
+  return { id, name: nameOf(h, id, Math.max(year, p.born)), female: p.female, born: p.born, died: p.died, note };
+}
+const ROLE_WEIGHT: Record<Role, number> = { ruler: 0, regent: 1, claimant: 2, general: 3, rebel: 4, priest: 5, inventor: 6, explorer: 7, leader: 8, founder: 9, heir: 10, consort: 11 };
+const ROLE_NOTE: Record<Role, string> = {
+  ruler: 'Ruler', regent: 'Regent', claimant: 'Claimant', general: 'General', rebel: 'Rebel', priest: 'Preacher', inventor: 'Inventor', explorer: 'Explorer',
+  leader: 'Leader', founder: 'Founder', heir: 'Heir', consort: 'Consort',
+};
+
+export interface Kin {
+  father: KinCard | null;
+  mother: KinCard | null;
+  siblings: KinCard[];
+  spouses: KinCard[];
+  children: KinCard[];
+}
+
+/** The people round one person: parents, brothers and sisters, spouses, children. Nobody born after `upTo` is listed. */
+export function kinAround(h: History, id: string, year: number, upTo = Infinity): Kin {
+  const k = kinOf(h, id);
+  const card = (x: string | null) => (x && h.people[h.index[x].idx].born <= upTo ? kinCard(h, x, year) : null);
+  const cards = (l: string[]) => l.map(card).filter((c): c is KinCard => c !== null);
+  const p = h.people[h.index[id].idx];
+  return { father: card(k.father), mother: card(k.mother), siblings: cards(k.siblings), spouses: cards(k.spouses.filter((_, i) => (p.weds[i] ?? -Infinity) <= upTo)), children: cards(k.children) };
+}
+
+export interface TreeNode extends KinCard {
+  /** How many steps down from the founder. */
+  depth: number;
+  spouses: KinCard[];
+  children: TreeNode[];
+  /** Id of the other house their children are counted in, if they left this one. */
+  left: string | null;
+}
+
+/**
+ * A whole house as a tree from its founder down. A child who married into another house, or
+ * went off to found a cadet house, is shown where they were born, with the house they left
+ * for; their children are in that house's own tree.
+ */
+export function dynastyTree(h: History, familyId: string, year: number, upTo = Infinity): { root: TreeNode | null; count: number; generations: number } {
+  const ref = h.index[familyId];
+  if (!ref || ref.kind !== 'family') return { root: null, count: 0, generations: 0 };
+  const f = h.families[ref.idx];
+  const seen = new Set<string>();
+  let count = 0, generations = 0;
+  const node = (id: string, depth: number, top: boolean): TreeNode | null => {
+    const p = h.people[h.index[id].idx];
+    if (seen.has(id) || p.born > upTo) return null;
+    seen.add(id);
+    count++;
+    generations = Math.max(generations, depth + 1);
+    const stays = top || p.family === familyId;
+    const kids = stays ? kinOf(h, id).children.map((c) => node(c, depth + 1, false)).filter((c): c is TreeNode => c !== null) : [];
+    return {
+      ...kinCard(h, id, year), depth, left: stays ? null : p.family, children: kids,
+      spouses: stays ? p.spouses.filter((_, i) => (p.weds[i] ?? -Infinity) <= upTo).map((s) => kinCard(h, s, year)) : [],
+    };
+  };
+  // The founder of a cadet house is counted here though their forebears are elsewhere.
+  return { root: node(f.founder, 0, true), count, generations };
+}
+
+/** The grudges a house holds and those held against it, oldest first. */
+export function grudgesOf(h: History, familyId: string, upTo = Infinity): { held: Grudge[]; against: (Grudge & { holder: string })[] } {
+  const ref = h.index[familyId];
+  if (!ref || ref.kind !== 'family') return { held: [], against: [] };
+  const against: (Grudge & { holder: string })[] = [];
+  for (const f of h.families) for (const g of f.grudges) if (g.against === familyId && g.since <= upTo) against.push({ ...g, holder: f.id });
+  return { held: h.families[ref.idx].grudges.filter((g) => g.since <= upTo), against: against.sort((a, b) => a.since - b.since) };
+}
+
+export interface TraitBar {
+  trait: string;
+  /** 0 to 100; 50 is ordinary. */
+  value: number;
+  low: string;
+  high: string;
+  /** The word that fits: the low or high word when it stands out, "ordinary" otherwise. */
+  word: string;
+  stands: boolean;
+}
+
+/** A person's eight traits, each with the words for its two ends and the one that fits. */
+export function traitBars(traits: readonly number[]): TraitBar[] {
+  return TRAITS.map((t, i) => {
+    const v = traits[i], [low, high] = TRAIT_WORDS[t];
+    const d = v - 50;
+    const stands = Math.abs(d) >= 18;
+    return { trait: t, value: v, low, high, stands, word: stands ? (Math.abs(d) >= 34 ? 'very ' : '') + (d > 0 ? high : low) : Math.abs(d) >= 8 ? `somewhat ${d > 0 ? high : low}` : 'ordinary' };
+  });
+}
+
+// ---- discoveries ----
+
+export interface KnownIn {
+  /** A state's id, or null for the settlements outside any state. */
+  id: string | null;
+  name: string;
+  known: number;
+  total: number;
+}
+
+/** Where a discovery is known in a year: for each state (and for the free settlements), how many of its settlements know it. */
+export function knownWhere(h: History, id: string, view: YearView): KnownIn[] {
+  const ref = h.index[id];
+  if (!ref || ref.kind !== 'discovery') return [];
+  const bit = 1 << DISCOVERY_KINDS.indexOf(h.discoveries[ref.idx].kind);
+  const by = new Map<string | null, KnownIn>();
+  for (const s of view.settlements) {
+    let e = by.get(s.state);
+    if (!e) by.set(s.state, (e = { id: s.state, name: s.state ? nameOf(h, s.state, view.year) : 'Free settlements', known: 0, total: 0 }));
+    e.total++;
+    if (s.know & bit) e.known++;
+  }
+  return [...by.values()].sort((a, b) => b.known - a.known || b.total - a.total || (a.name < b.name ? -1 : 1));
 }
 
 // ---- what changed between two years ----
@@ -549,8 +862,11 @@ export interface Change {
   faithsNew: string[];
   /** Thrones that changed hands: the state, and its ruler at each end (null where it had none or did not exist). */
   rulers: { state: string; was: string | null; now: string | null; reigns: number }[];
-  /** How many rulers came to a throne in the span. */
+  /** How many reigns began in the span. */
   accessions: number;
+  /** Ids of the discoveries first made in the span, and of the notable people who died in it. */
+  discoveries: string[];
+  deaths: string[];
   warsBegun: string[];
   warsEnded: string[];
   /** Positions in `history.events` of the most important events in the span, in order of year. */
@@ -567,11 +883,16 @@ export function whatChanged(h: History, va: YearView, vb: YearView, highlights =
   const within = (y: number | null) => y !== null && y > a && y <= b;
   const ids = <T extends { id: string }>(l: T[]) => l.map((x) => x.id);
   const rulers: Change['rulers'] = [];
+  const reigns = (t: number[]) => {
+    let n = 0;
+    for (let i = 0; i < t.length; i += 2) if (t[i + 1] >= 0 && within(t[i])) n++;
+    return n;
+  };
   const was = new Map(va.states.map((s) => [s.id, s.ruler?.id ?? null]));
   for (const s of vb.states) {
     if (!was.has(s.id)) continue;
     const w = was.get(s.id) ?? null, now = s.ruler?.id ?? null;
-    if (w !== now) rulers.push({ state: s.id, was: w, now, reigns: h.rulers.filter((r) => r.state === s.id && within(r.from)).length });
+    if (w !== now) rulers.push({ state: s.id, was: w, now, reigns: reigns(h.states[s.idx].rulerT) });
   }
   const top: number[] = [];
   for (let i = va.eventCount; i < vb.eventCount; i++) top.push(i);
@@ -588,7 +909,9 @@ export function whatChanged(h: History, va: YearView, vb: YearView, highlights =
     peoplesNew: ids(h.cultures.filter((c) => within(c.founded))),
     faithsNew: ids(h.faiths.filter((f) => within(f.founded))),
     rulers,
-    accessions: h.rulers.filter((r) => within(r.from)).length,
+    accessions: h.states.reduce((n, s) => n + reigns(s.rulerT), 0),
+    discoveries: ids(h.discoveries.filter((d) => d.finds.length > 0 && within(d.finds[0].year))),
+    deaths: ids(h.people.filter((p) => within(p.died) && p.roles.length > 0)),
     warsBegun: ids(h.wars.filter((w) => within(w.start))),
     warsEnded: ids(h.wars.filter((w) => within(w.end))),
     highlights: top.slice(0, highlights).sort((x, y) => x - y),

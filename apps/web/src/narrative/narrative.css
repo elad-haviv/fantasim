@@ -202,6 +202,69 @@ button.nv-y:hover:not(:disabled) { background: transparent; text-decoration: und
 .nv-facts dd::first-letter { text-transform: uppercase; }
 .nv-more { margin-top: 10px; font-size: var(--small); }
 
+/* The cast: who to show. */
+.nv-cast-head { flex: none; display: grid; gap: 5px; align-content: center; margin-right: 6px; }
+.nv-cast-head .nv-label { line-height: 1.35; }
+.nv-cast-head .seg button { min-height: 28px; padding: 0 9px; font-size: var(--label); }
+.nv-cm.kin { border-color: var(--focus); border-style: dashed; }
+.nv-cm.open, .nv-cm.open:hover:not(:disabled) { background: #fff; border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+
+/* A person's character: eight traits, each a bar from one word to its opposite, with the word that fits. */
+.nv-traits { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.nv-traits li { display: grid; grid-template-columns: calc(82px * var(--fs)) minmax(60px, 1fr) calc(150px * var(--fs)); align-items: center; gap: 10px; }
+.nv-trait-name { font-size: var(--small); color: var(--grey); }
+.nv-trait-bar { position: relative; height: 10px; background: var(--paper); border: 1px solid var(--line-2); border-radius: 5px; }
+.nv-trait-bar::after { content: ''; position: absolute; left: 50%; top: -4px; bottom: -4px; width: 1.5px; background: var(--ink); }
+.nv-trait-bar i { position: absolute; top: 0; bottom: 0; background: #a89a7c; }
+.nv-traits li.stands .nv-trait-bar i { background: var(--accent); }
+.nv-trait-word { font: var(--small) / 1.3 var(--serif); color: var(--grey); }
+.nv-traits li.stands .nv-trait-word { color: var(--ink); font-weight: 600; }
+
+/* The compact family tree: one row for each generation, joined by a line down the left of the cards. */
+.nv-tree { display: grid; }
+.nv-tree-row { display: grid; grid-template-columns: calc(74px * var(--fs)) minmax(0, 1fr); gap: 10px; }
+.nv-tree-label { font-size: var(--label); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--grey); line-height: 1.3; padding-top: 14px; }
+.nv-tree-cards { display: flex; flex-wrap: wrap; gap: 6px; padding: 6px 0 6px 12px; border-left: 2px solid var(--line-2); }
+.nv-tree-none { font: italic var(--small) / 1.5 var(--serif); color: var(--grey); padding: 7px 0; }
+.nv-kc { display: grid; text-align: left; min-height: 0; padding: 5px 10px 6px; border: 1px solid var(--line-2); border-radius: 7px; background: #fff; max-width: 100%; white-space: normal; }
+.nv-kc b { font: 600 var(--body) / 1.25 var(--serif); }
+.nv-kc small { font: var(--label) / 1.35 var(--sans); color: var(--grey); }
+.nv-kc.dead { background: var(--paper-2); }
+.nv-kc.later { opacity: 0.55; }
+.nv-kc.self { background: var(--ink); border-color: var(--ink); color: #fff8ea; }
+.nv-kc.self small { color: #e6dcc6; }
+
+/* A whole house, nested. */
+.nv-drawer.wide { width: min(calc(900px * var(--fs)), calc(100% - 76px)); }
+.nv-dyn-tools { display: flex; align-items: center; gap: 12px; margin-bottom: 8px; }
+.nv-dyn-tools button { flex: none; font-size: var(--small); padding: 0 12px; }
+.nv-dyn, .nv-dyn ul { list-style: none; margin: 0; padding: 0; }
+.nv-dyn ul { margin-left: 6px; padding-left: 14px; border-left: 2px solid var(--line-2); }
+.nv-dyn ul.chain { margin-left: 0; padding-left: 0; border-left: 0; }
+.nv-dyn-one { position: relative; padding: 4px 6px 5px; border-radius: 5px; }
+.nv-dyn ul:not(.chain) > li > .nv-dyn-one::before { content: ''; position: absolute; left: -14px; top: calc(15px * var(--fs)); width: 11px; border-top: 2px solid var(--line-2); }
+.nv-dyn-one.here { background: #efe6cf; }
+.nv-dyn-one.dead .nv-dyn-name { font-weight: 400; }
+.nv-dyn-name { display: block; font: 600 var(--body) / 1.35 var(--serif); }
+.nv-dyn-name em { font: 600 var(--label) / 1 var(--sans); letter-spacing: 0.04em; text-transform: uppercase; color: var(--grey); margin-left: 4px; }
+.nv-dyn-one small { display: block; font: var(--label) / 1.45 var(--sans); color: var(--grey); }
+.nv-dyn li.later > .nv-dyn-one { opacity: 0.55; }
+.nv-story li.settled > span { color: var(--grey); }
+
+/* How far a discovery has spread. */
+.nv-known { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.nv-known li { display: grid; grid-template-columns: minmax(0, 1fr) calc(96px * var(--fs)) calc(64px * var(--fs)); gap: 10px; align-items: center; font: var(--body) / 1.4 var(--serif); }
+.nv-known-name::first-letter { text-transform: uppercase; }
+.nv-known-bar { display: block; height: 8px; background: var(--paper-2); border: 1px solid var(--line-2); border-radius: 4px; overflow: hidden; }
+.nv-known-bar i { display: block; height: 100%; background: #2b3a67; }
+.nv-known small { font: var(--label) / 1.3 var(--sans); color: var(--grey); font-variant-numeric: tabular-nums; text-align: right; }
+.nv-disc { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 10px; }
+.nv-disc-top { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+.nv-disc-n { font-size: var(--label); color: var(--grey); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.nv-disc .nv-known-bar { margin: 3px 0 2px; }
+.nv-disc p { font: var(--small) / 1.45 var(--serif); }
+.nv-disc li.lost .nv-thread-name { font-style: italic; font-weight: 400; }
+
 @media (max-width: 1180px) {
   .nv-search { width: 170px; }
 }

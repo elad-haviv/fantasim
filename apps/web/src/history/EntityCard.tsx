@@ -1,10 +1,10 @@
 import type { ReactNode } from 'react';
-import { eventParts, nameOf, type History, type SimEvent, type YearView } from '@fantasim/sim';
+import { eventParts, nameOf, titleAt, traitWords, valueAt, type History, type SimEvent, type YearView } from '@fantasim/sim';
 import { useHistory } from './useHistory';
 
 const n = (v: number) => Math.round(v).toLocaleString('en');
 const KIND_WORD: Record<string, string> = {
-  settlement: 'Settlement', state: 'State', culture: 'Culture', faith: 'Faith', ruler: 'Ruler', war: 'War', landmark: 'Landmark',
+  settlement: 'Settlement', state: 'State', culture: 'Culture', faith: 'Faith', person: 'Person', family: 'House', war: 'War', landmark: 'Landmark', discovery: 'Discovery',
 };
 const LANDMARK_WORD: Record<string, string> = {
   peak: 'Mountain', volcano: 'Volcano', 'river-mouth': 'River mouth', sea: 'Sea', desert: 'Desert', forest: 'Forest',
@@ -64,23 +64,55 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
   // Not in this year's world: before its time, or gone.
   const ref = history?.index[id];
   if (!history || !ref) return null;
-  const gone: [string, ReactNode][] = [];
+  const gone: [string, ReactNode, string?][] = [];
   let place: { lon: number; lat: number } | null = null;
   if (ref.kind === 'settlement' || ref.kind === 'state') {
     const rec = ref.kind === 'settlement' ? history.settlements[ref.idx] : history.states[ref.idx];
     gone.push(['Founded', `Year ${rec.founded}`]);
     if (rec.ended !== null) gone.push(['Ended', `Year ${rec.ended}${rec.endCause ? ` (${rec.endCause})` : ''}`]);
     if (ref.kind === 'settlement') place = { lon: history.settlements[ref.idx].lon, lat: history.settlements[ref.idx].lat };
-  } else if (ref.kind === 'ruler') {
-    const r = history.rulers[ref.idx];
-    gone.push(['Reign', r.to === null ? `From year ${r.from}` : `Years ${r.from} to ${r.to}`], ['Known as', r.traits.join(' and ')]);
+  } else if (ref.kind === 'person') {
+    // A notable person: who they were in this year, or at the end of their life.
+    const p = history.people[ref.idx];
+    const y = view.year;
+    const at = Math.max(p.born, Math.min(y, (p.died ?? p.faded ?? Infinity) - 1));
+    const dead = p.died !== null && p.died <= y;
+    const home = valueAt(p.homeT, at);
+    const town = home >= 0 ? history.settlements[home] : null;
+    const words = traitWords(p.traits, 3);
+    const kin = (label: string, ids: (string | null)[]): [string, ReactNode][] => {
+      const l = ids.filter((x): x is string => !!x && history.people[history.index[x].idx].born <= y);
+      return l.length ? [[label, l.map((x) => nameOf(history, x, y)).join(', ')]] : [];
+    };
+    return {
+      title: cap(nameOf(history, id, Math.max(y, p.born))),
+      kind: p.born > y ? `Person, not yet born in year ${y}` : `${titleAt(history, p, at)}${dead ? `, died ${p.died}` : p.faded !== null && p.faded <= y ? ', lost to the record' : `, aged ${y - p.born}`}`,
+      place: town ? { lon: town.lon, lat: town.lat } : null,
+      rows: [
+        ['Lived', p.died !== null ? `Years ${p.born} to ${p.died}` : `Born in year ${p.born}`],
+        link('House', p.family),
+        ...(town ? [link(dead ? 'Last home' : 'Home', town.id)] : []),
+        ...kin('Parents', [p.father, p.mother]), ...kin('Married', p.spouses), ...kin('Children', p.children),
+        ...(words.length ? [['Known as', words.join(', ')] as [string, ReactNode]] : []),
+        ...(p.epithet && p.epithetYear !== null && p.epithetYear <= y ? [['Called', p.epithet] as [string, ReactNode]] : []),
+      ],
+    };
+  } else if (ref.kind === 'family') {
+    const f = history.families[ref.idx];
+    const living = view.people.filter((p) => p.family === id).length;
+    gone.push(['Began', `Year ${f.founded}`], ['Founder', cap(nameOf(history, f.founder, view.year))], ['Living', `${living} of ${f.members.length} on record`]);
+    return { title: cap(nameOf(history, id, view.year)), kind: 'House', rows: gone, place: null };
+  } else if (ref.kind === 'discovery') {
+    const d = view.discoveries.find((x) => x.id === id);
+    if (d && d.year !== null) gone.push(['First found', `Year ${d.year}`], link('Found by', d.by), link('Found at', d.at), ['Known in', `${n(d.known)} of ${n(view.settlements.length)} settlements`]);
+    return { title: cap(nameOf(history, id, view.year)), kind: d && d.year !== null ? 'Discovery' : `Discovery, not yet made in year ${view.year}`, rows: gone, place: null };
   } else if (ref.kind === 'war') {
     const w = history.wars[ref.idx];
     gone.push(['Fought', w.end === null ? `From year ${w.start}` : `Years ${w.start} to ${w.end}`]);
   }
   const before = (ref.kind === 'settlement' && history.settlements[ref.idx].founded > view.year) || (ref.kind === 'state' && history.states[ref.idx].founded > view.year);
   return {
-    title: cap(nameOf(history, id, view.year)), kind: KIND_WORD[ref.kind] + (ref.kind === 'ruler' || ref.kind === 'war' ? '' : before ? `, not yet there in year ${view.year}` : `, gone by year ${view.year}`),
+    title: cap(nameOf(history, id, view.year)), kind: KIND_WORD[ref.kind] + (ref.kind === 'war' ? '' : before ? `, not yet there in year ${view.year}` : `, gone by year ${view.year}`),
     rows: gone, place,
   };
 }
@@ -95,7 +127,7 @@ export function eventsOf(history: History, id: string, year: number, max = 60): 
   return out;
 }
 
-/** A small card for the selected settlement, state, culture, faith or landmark: its facts this year and its events so far. */
+/** A small card for the selected settlement, state, person, house, culture, faith, discovery or landmark: its facts this year and its events so far. */
 export function EntityCard({ onClose }: { onClose: () => void }) {
   const H = useHistory();
   const { history, view, selected, year } = H;
