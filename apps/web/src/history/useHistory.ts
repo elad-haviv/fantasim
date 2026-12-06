@@ -129,6 +129,7 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
   /** While the first run goes, the year follows it, until the user picks a year of their own. */
   const follow = useRef(false);
   const client = useRef<HistoryClient | null>(null);
+  const turnTo = useRef<(target: MapTarget, options?: { zoom?: number; stay?: boolean }) => void>(NOOP);
 
   useEffect(() => {
     const c = new HistoryClient({
@@ -142,6 +143,8 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
         setRunning(false);
         setProgress(null);
         if (follow.current) setYearState(h.year);
+        // A fresh run turns the map to where the story began, so the first thing seen is not an empty ocean.
+        if (follow.current && h.settlements[0]) turnTo.current(h.settlements[0].cell, { stay: true });
         follow.current = false;
       },
       onView: (v) => setView(v),
@@ -285,6 +288,8 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
       focus(Math.atan2(y, x), Math.asin(Math.max(-1, Math.min(1, z))), options?.zoom, stay);
     } else focus((target.lon * Math.PI) / 180, (target.lat * Math.PI) / 180, options?.zoom, stay);
   }, []);
+
+  turnTo.current = focusOnMap;
 
   const shown = onLand && terrain !== null;
   const { onPrefs, speed, step } = input;

@@ -11,6 +11,7 @@ import { EntityCard } from './history/EntityCard';
 import { HistoryLegend } from './history/HistoryLegend';
 import { TimeBar } from './history/TimeBar';
 import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type HistoryOverlay } from './history/cellData';
+import { Narrative } from './narrative/Narrative';
 import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
 import { MarkCard } from './marks/MarkCard';
 import { MarksPanel } from './marks/MarksPanel';
@@ -610,7 +611,22 @@ export function App() {
         />
       </header>
 
-      {narrative && <div className="narrative-slot" />}
+      {narrative && (
+        <div className="narrative-slot">
+          <Narrative
+            history={H.history}
+            terrain={H.terrain}
+            year={H.year}
+            onYear={H.setYear}
+            running={H.running}
+            onShowOnMap={(t) => {
+              if (t.entityId) H.select(t.entityId);
+              if (t.cell !== undefined) H.focusOnMap(t.cell);
+              else setPrefs({ workspace: 'map' });
+            }}
+          />
+        </div>
+      )}
       {/* The map stays in the page while another workspace is on show, so its shader is not built twice. */}
       <div className="main" hidden={narrative}>
         {universeNode !== null ? (

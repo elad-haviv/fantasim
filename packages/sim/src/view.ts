@@ -83,7 +83,8 @@ export function eventParts(h: History, ev: SimEvent): { text: string; id?: strin
   let opens = true;
   for (const p of out) {
     if (!p.text) continue;
-    p.text = sentenceCase(p.text);
+    // Inside a piece, only what follows a full stop is capitalised; the piece's own first letter only when it opens a sentence.
+    p.text = p.text.replace(/([.!?]\s+)([a-z])/g, (_, lead: string, ch: string) => lead + ch.toUpperCase());
     if (opens) p.text = p.text.charAt(0).toUpperCase() + p.text.slice(1);
     opens = /[.!?]\s*$/.test(p.text);
   }
