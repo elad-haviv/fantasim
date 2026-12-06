@@ -67,8 +67,9 @@ loaded and kept inside the world file as data URLs: a height image as raw 8-bit 
 most 2048 by 1024. A body can use four different pictures at once and twelve layers.
 
 The height is worked out twice, in `packages/render/src/shader.ts` and in `packages/terrain/src/noise.ts`, and the two
-must be changed together. `packages/terrain/test/golden-terrain-1.json` holds heights from before the wider toolkit;
-the tests check that old stacks still give exactly those.
+must be changed together. `packages/terrain/test/golden-terrain-2.json` holds heights of every preset as generator
+`terrain-2` makes them, and the tests check the CPU still gives exactly those. A change that moves them needs a new
+`GENERATOR_VERSION` and a new golden file under that name.
 
 ## How history is simulated
 
