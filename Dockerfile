@@ -1,13 +1,9 @@
 # Fantasim is a static site: build it with Node, serve it with nginx.
 FROM node:22-alpine AS build
 WORKDIR /app
-COPY package.json package-lock.json ./
-COPY packages/core/package.json packages/core/
-COPY packages/terrain/package.json packages/terrain/
-COPY packages/render/package.json packages/render/
-COPY apps/web/package.json apps/web/
-RUN npm ci
+# Everything is copied before the install so a new workspace package can never be missed here.
 COPY . .
+RUN npm ci
 RUN npm run build
 
 FROM nginx:1.27-alpine
