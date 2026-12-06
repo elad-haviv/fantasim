@@ -5,6 +5,7 @@
  */
 
 import { cleanAnnotations, type Annotations } from './annotations';
+import { SIMULATOR_VERSION, cleanSim, type SimSettings } from './simulation';
 
 export const APP_VERSION = '0.1.0';
 /** Bump when the same inputs would give a different planet. */
@@ -297,6 +298,8 @@ export interface Body {
   moons: Body[];
   /** Your own markers, zones, paths and labels on this body's map. Left out means none; read it with `annotationsOf`. */
   annotations?: Annotations;
+  /** The history simulator's inputs for this body. Left out means the defaults; read it with `simOf`. */
+  sim?: SimSettings;
 }
 
 export const STAR_KINDS = ['yellow', 'orange', 'red', 'white', 'blue'] as const;
@@ -338,6 +341,8 @@ export interface WorldFile {
   app: string;
   /** Generator version the world was last built with. */
   generator: string;
+  /** History simulator version the world was last saved with. Files from before the simulator have none. */
+  simulator?: string;
   name: string;
   created: string;
   modified: string;
@@ -527,6 +532,7 @@ function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, parent?: B
     moons: [],
     annotations: cleanAnnotations(r.annotations),
   };
+  if (r.sim !== undefined) body.sim = cleanSim(r.sim, body.seed);
   if (kind === 'planet' && Array.isArray(r.moons)) {
     body.moons = r.moons.slice(0, LIMITS.moons).map((m, k) => cleanBody(m, k, 'moon', ids, body));
   }
@@ -552,6 +558,7 @@ export function serializeWorld(world: WorldFile, now: Date = new Date()): string
     formatVersion: FORMAT_VERSION,
     app: APP_VERSION,
     generator: GENERATOR_VERSION,
+    simulator: SIMULATOR_VERSION,
     modified: now.toISOString(),
   };
   return JSON.stringify(out, null, 2);
@@ -610,6 +617,7 @@ export function parseWorld(text: string): WorldFile {
     formatVersion: FORMAT_VERSION,
     app: str(r.app, 'unknown'),
     generator: str(r.generator, 'unknown'),
+    simulator: str(r.simulator, 'unknown'),
     name: str(r.name, 'Untitled world'),
     created: str(r.created, nowIso),
     modified: str(r.modified, nowIso),
@@ -623,6 +631,11 @@ export function parseWorld(text: string): WorldFile {
 /** True when the file was built by a different generator, so the planet may look different now. */
 export function generatorChanged(world: WorldFile): boolean {
   return world.generator !== GENERATOR_VERSION;
+}
+
+/** True when the file's history was made by a different simulator, so the same inputs may give another history now. */
+export function simulatorChanged(world: WorldFile): boolean {
+  return world.simulator !== undefined && world.simulator !== 'unknown' && world.simulator !== SIMULATOR_VERSION;
 }
 
 export function fileNameFor(world: WorldFile): string {
