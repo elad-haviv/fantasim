@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { cleanName, clipName } from '@fantasim/core';
 
 export function Slider(props: {
   label: string;
@@ -64,12 +65,97 @@ export function NumberField(props: {
           if (e.target.value.trim() !== '' && Number.isFinite(v)) props.onChange(Math.min(props.max, Math.max(props.min, v)));
         }}
         onKeyDown={(e) => {
-          if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur();
-          e.stopPropagation();
+          if (e.key === 'Escape' || e.key === 'Enter') {
+            e.currentTarget.blur();
+            e.stopPropagation();
+          }
         }}
       />
       <output htmlFor={id}>{props.unit}</output>
     </div>
+  );
+}
+
+/**
+ * A name you type. It follows the typing as it is (so a space can be typed), within the length limit;
+ * on leaving the field it is trimmed, and a blank name becomes `fallback`. Enter and Esc leave the field.
+ */
+export function NameInput(props: {
+  id?: string;
+  value: string;
+  fallback: string;
+  label?: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <input
+      id={props.id}
+      type="text"
+      value={props.value}
+      aria-label={props.label}
+      onChange={(e) => props.onChange(clipName(e.target.value))}
+      onBlur={() => {
+        const clean = cleanName(props.value, props.fallback);
+        if (clean !== props.value) props.onChange(clean);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape' || e.key === 'Enter') {
+          e.currentTarget.blur();
+          e.stopPropagation();
+        }
+      }}
+    />
+  );
+}
+
+/**
+ * A whole number you type, such as a seed. The text is your own while you type, so the field can be empty;
+ * the number is taken when you leave the field or press Enter, and an empty field goes back to what it was.
+ * The arrow keys and the field's own arrows step the number at once.
+ */
+export function WholeNumberInput(props: { id?: string; value: number; min: number; max: number; onChange: (v: number) => void }) {
+  const [text, setText] = useState<string | null>(null);
+  const commit = (raw: string) => {
+    const v = Number(raw);
+    if (raw.trim() === '' || !Number.isFinite(v)) return;
+    const clean = Math.max(props.min, Math.min(props.max, Math.round(v)));
+    if (clean !== props.value) props.onChange(clean);
+  };
+  return (
+    <input
+      id={props.id}
+      type="number"
+      min={props.min}
+      max={props.max}
+      step={1}
+      value={text ?? String(props.value)}
+      onChange={(e) => {
+        // Typing has an input type; a step with the arrows has none, and there is no half-typed text to wait for.
+        const typed = !!(e.nativeEvent as InputEvent).inputType;
+        if (typed) setText(e.target.value);
+        else {
+          setText(null);
+          commit(e.target.value);
+        }
+      }}
+      onBlur={() => {
+        if (text !== null) commit(text);
+        setText(null);
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') {
+          if (text !== null) commit(text);
+          setText(null);
+          e.stopPropagation();
+        } else if (e.key === 'Escape') {
+          // Esc gives up what was typed and leaves the field.
+          setText(null);
+          const el = e.currentTarget;
+          setTimeout(() => el.blur());
+          e.stopPropagation();
+        }
+      }}
+    />
   );
 }
 

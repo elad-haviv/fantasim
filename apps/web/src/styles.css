@@ -41,6 +41,8 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .wordmark { font: 600 22px/1 var(--serif); letter-spacing: 0.02em; margin-right: 6px; }
 .spacer { flex: 1; }
 .sep { width: 1px; height: 22px; background: var(--line-2); }
+/* Undo to Keys stay together. On a narrow window the bar takes a second row and they move down to it, whole. */
+.topbar-actions { display: flex; align-items: center; gap: 10px; flex: none; margin-left: auto; }
 
 /* Breadcrumbs: the levels above shorten first; the open map (the last crumb) keeps its room. */
 .app { grid-template-columns: minmax(0, 1fr); }
@@ -162,6 +164,10 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .toolbar > * { pointer-events: auto; }
 .toolbar > * { flex: none; }
 .toolbar .alpha { width: 88px; }
+.alpha-box { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); font-size: 14.5px; }
+.alpha-box output { min-width: 38px; text-align: right; font-size: 13.5px; font-variant-numeric: tabular-nums; color: var(--grey); }
+/* A message takes a row of its own under the toolbar's buttons, so it is never on top of one, however they wrap. */
+.toolbar > .toast-row { order: 99; flex: 0 0 100%; display: flex; justify-content: center; pointer-events: none; }
 /* A button with a small list of tick boxes under it. */
 .tickmenu { position: relative; }
 .tickmenu > button { display: inline-flex; align-items: center; gap: 6px; font-size: 14.5px; padding: 0 10px; }
@@ -192,7 +198,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .coach h3 { font-size: 18px; margin-bottom: 4px; }
 .coach p { margin-bottom: 10px; }
 
-.toast { position: absolute; left: 50%; top: 62px; transform: translateX(-50%); max-width: min(640px, 90%); background: var(--ink); color: #fff8ea; padding: 9px 16px; border-radius: 8px; font-size: 15px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); }
+.toast { position: relative; z-index: 6; max-width: min(640px, 90%); background: var(--ink); color: #fff8ea; padding: 9px 16px; border-radius: 8px; font-size: 15px; box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25); }
 .toast.bad { background: #7d2418; }
 .fatal { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; gap: 8px; padding: 40px; }
 
@@ -282,6 +288,13 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
   .row { grid-template-columns: 92px 1fr auto; }
   .crumbs li.here { max-width: 180px; }
   .topbar { gap: 8px; }
+}
+/* A narrow window: the bar takes rows as it needs them. The breadcrumbs get a row of their own, so every button
+   stays whole and in reach; narrower still and Undo to Keys move down together. */
+@media (max-width: 1000px) {
+  .topbar { flex-wrap: wrap; row-gap: 6px; }
+  .topbar > .spacer { display: none; }
+  .crumbs { order: 10; flex: 1 1 100%; }
 }
 /* The card fits the smallest supported screen whole; only a shorter window makes it scroll. */
 @media (max-height: 740px) { .mark-card { max-height: calc(100% - 120px); overflow-y: auto; } }
