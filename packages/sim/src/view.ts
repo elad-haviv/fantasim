@@ -446,7 +446,7 @@ export function hashHistory(h: History): string {
   for (const f of h.faiths) x.str(f.id).num(f.founded).num(f.ended ?? -1e6).names(f.names).str(f.parent).str(f.holySite).num(f.count);
   for (const p of h.people) {
     x.str(p.id).names(p.names).num(p.female ? 1 : 0).num(p.born).num(p.died ?? -1e6).str(p.cause).num(p.faded ?? -1e6).str(p.family).str(p.father).str(p.mother);
-    x.str(p.spouses.join(',')).str(p.children.join(',')).list(p.homeT).list(p.traits).str(p.epithet);
+    x.str(p.spouses.join(',')).list(p.weds).str(p.children.join(',')).list(p.homeT).list(p.traits).str(p.epithet);
     for (const r of p.roles) x.str(r.role).num(r.from).num(r.to ?? -1e6).str(r.of).str(r.end ?? null);
   }
   for (const f of h.families) {

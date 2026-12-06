@@ -1179,7 +1179,7 @@ function considerUnion(x: Ctx, st: State, year: number): void {
           feud.g.settled = year;
           text += ` The old quarrel between ${L(a.family)} and ${L(b.family)} was laid to rest.`;
         }
-        wed(x, a, b);
+        wed(a, b, year);
         if (b.rules < 0) b.deeds.guest = 1;
       }
       const moved = t.members.slice();
@@ -1585,7 +1585,7 @@ function marry(x: Ctx, p: Person, year: number): void {
   const stP = here.state >= 0 ? h.states[here.state] : null, stQ = there.state >= 0 ? h.states[there.state] : null;
   const headQ = stQ && stQ !== stP ? ruler(x, stQ) : there.leader >= 0 ? h.people[there.leader] : null;
   const kq = headQ && headQ !== q ? kinWord(x, q, headQ) : '';
-  wed(x, p, q);
+  wed(p, q, year);
   q.deeds.guest = 1;
   if (p.rules >= 0) startRole(q, 'consort', year, h.states[p.rules].id);
   moveHousehold(x, q, p.home, year);

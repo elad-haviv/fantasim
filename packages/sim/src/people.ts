@@ -99,7 +99,7 @@ export function addPerson(x: Ctx, o: NewPerson): Person | null {
   const p: Person = {
     id, idx: h.people.length, given, names: [{ year: o.born, name: given }], female, born: o.born, bornAt: o.born === o.now ? s.id : null,
     cell: s.cell, died: null, cause: null, faded: null, family: '', marriedIn: !!o.marriedIn,
-    father: father ? father.id : null, mother: mother ? mother.id : null, spouses: [], children: [],
+    father: father ? father.id : null, mother: mother ? mother.id : null, spouses: [], weds: [], children: [],
     culture: cu.id, faith: s.faith >= 0 ? h.faiths[s.faith].id : null, homeT: [o.now, s.idx], traits, roles: [], epithet: null, epithetYear: null,
     key, styled: given, dies, home: s.idx, spouse: -1, fam: -1, rules: -1, leads: -1, line: false,
     want: 2 + keyedInt(3, x.seed, 'want', id), deeds: {},
@@ -243,9 +243,11 @@ export function giveEpithet(x: Ctx, p: Person, year: number, deed: keyof typeof 
 
 export const deed = (p: Person, key: string): number => (p.deeds[key] = (p.deeds[key] ?? 0) + 1);
 
-export function wed(x: Ctx, a: Person, b: Person): void {
+export function wed(a: Person, b: Person, year: number): void {
   a.spouses.push(b.id);
   b.spouses.push(a.id);
+  a.weds.push(year);
+  b.weds.push(year);
   a.spouse = b.idx;
   b.spouse = a.idx;
 }
@@ -255,7 +257,7 @@ export function commonerSpouse(x: Ctx, p: Person, year: number): Person | null {
   const s = x.h.settlements[p.home];
   const a = Math.max(17, Math.min(ageOf(p, year) - 2 + keyedInt(5, x.seed, 'spouse-age', p.id, year), 30));
   const sp = addPerson(x, { home: s, born: year - a, now: year, origin: `spouse|${p.id}|${year}`, female: !p.female, family: familyOf(x, p), marriedIn: true });
-  if (sp) wed(x, p, sp);
+  if (sp) wed(p, sp, year);
   return sp;
 }
 

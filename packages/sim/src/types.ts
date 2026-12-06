@@ -249,6 +249,8 @@ export interface Person {
   father: string | null;
   mother: string | null;
   spouses: string[];
+  /** The year of each marriage, in step with `spouses`. Someone who entered the record already married has the year they entered it. */
+  weds: number[];
   children: string[];
   /** Ids of the culture and faith they were born into. */
   culture: string;
