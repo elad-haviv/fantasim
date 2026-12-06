@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Fantasim shader build timing</title>
+    <style>
+      body { font: 16px/1.5 system-ui, sans-serif; margin: 24px; color: #2a211b; background: #faf6ec; }
+      pre { background: #fff; border: 1px solid #d8cdb8; padding: 12px; white-space: pre-wrap; }
+    </style>
+  </head>
+  <body>
+    <h1>Shader build timing</h1>
+    <p>This page builds the map shader several times, each with one part taken out, and times each build with a cold cache. It is a diagnostic for slow first loads on Windows. Leave the tab in front until it says Done, then copy the text below.</p>
+    <p id="state">Starting…</p>
+    <pre id="out"></pre>
+    <script type="module" src="/src/bench.ts"></script>
+  </body>
+</html>
