@@ -840,6 +840,9 @@ function declareWar(x: Ctx, a: State, b: State, year: number, why: string): void
   let name = keyed(x.seed, 'war-form', id) < 0.4 ? `the ${L(S[a.capital].id)}–${L(S[b.capital].id)} War` : '';
   if (!name || used['w:' + name]) name = freshName(x, 'w:', warPoeticName, x.seed + '|' + id);
   else used['w:' + name] = 1;
+  // A name used before comes back numbered: "the War of the Empty Stag 2" reads better as "the Second War of the Empty Stag".
+  const again = /^the (.*) (\d+)$/.exec(name);
+  if (again) name = `the ${['Second', 'Third', 'Fourth', 'Fifth', 'Sixth', 'Seventh'][Number(again[2]) - 2] ?? 'Last'} ${again[1]}`;
   const w: War = {
     id, idx: h.wars.length, name, attacker: a.id, defender: b.id, start: year, end: null, result: null, taken: [],
     a: a.idx, b: b.idx, until: year + 2 + keyedInt(6, x.seed, 'war-length', id), gainA: 0, gainB: 0, fought: false,
@@ -1009,7 +1012,7 @@ function campaign(x: Ctx, w: War, win: State, lose: State, year: number, ratio: 
     got.forEach(take);
     gain(n);
     const list = got.slice(0, 3).map((s) => L(s.id));
-    const names = (list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0]) + (got.length > 3 ? ` and ${got.length - 3} more` : '');
+    const names = got.length > 3 ? `${list.join(', ')} and ${got.length - 3} more` : list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list[list.length - 1]}` : list[0];
     const big = got.reduce((a, s) => Math.max(a, s.peak), 0);
     emit(x, year, 'settlement-captured', [got[0].id, win.id, lose.id, w.id, ...got.slice(1).map((s) => s.id)], got[0].cell, `${L(win.id)} took ${names} from ${L(lose.id)}.`, (w.taken.length > n ? 2 : 10) + Math.min(w.taken.length > n ? 16 : 30, Math.log10(big + 1) * 9 - 18) + Math.min(10, n * 2));
     aftermath();
@@ -1292,7 +1295,7 @@ function dispute(x: Ctx, st: State, year: number, old: Person, heir: Person, riv
   const [win, lose] = sr > sh ? [rival, heir] : [heir, rival];
   const hk = kinWord(x, heir, old), rk = kinWord(x, rival, old);
   crown(x, st, win, year);
-  let text = `${lead}. ${cap(her(old))} ${hk} ${L(heir.id)}${young ? `, a child of ${ageOf(heir, year)},` : ''} and ${her(old)} ${rk} ${L(rival.id)} both claimed the throne. ${sr > sh ? `${L(rival.id)} had the spears` : `The realm held to ${L(heir.id)}`}.`;
+  let text = `${lead}. ${hk === rk && !young && /(son|daughter|brother|sister|nephew|niece)$/.test(hk) ? `${cap(her(old))} ${hk}s ${L(heir.id)} and ${L(rival.id)}` : `${cap(her(old))} ${hk} ${L(heir.id)}${young ? `, a child of ${ageOf(heir, year)},` : ''} and ${her(old)} ${rk} ${L(rival.id)}`} both claimed the throne. ${sr > sh ? `${L(rival.id)} had the spears` : `The realm held to ${L(heir.id)}`}.`;
   const ids = [win.id, lose.id, old.id, st.id, win.family];
   let first: First = 'dispute';
   if (lo(win, MERCY, 30) && keyed(x.seed, 'kinslay', st.id, year) < 0.7) {
@@ -1493,7 +1496,8 @@ function obituary(x: Ctx, p: Person, year: number, at: Settlement): void {
   const done = p.roles.filter((r) => r.role === 'inventor' || r.role === 'explorer' || r.role === 'priest' || r.role === 'founder' || r.role === 'rebel' || r.role === 'general');
   const first = h.firsts.grave === undefined && a >= 14;
   // Remembered: the first grave, anyone with a name earned, and those who found or taught something.
-  if (!first && !p.epithet && !done.some((r) => r.role === 'inventor' || r.role === 'priest' || r.role === 'explorer')) return;
+  const made = (r: (typeof done)[number]) => r.role === 'priest' || r.role === 'explorer' || (r.role === 'inventor' && h.discoveries[h.index[r.of!].idx].finds[0].by === p.id);
+  if (!first && !p.epithet && !done.some(made)) return;
   const what = (r: (typeof done)[number]): string =>
     r.role === 'inventor' ? (h.discoveries[h.index[r.of!].idx].finds[0].by === p.id ? `who gave the world ${L(r.of!)}` : `who worked out ${L(r.of!)} unaided`) : r.role === 'explorer' ? `who first crossed the water to ${L(r.of!)}` : r.role === 'priest' ? `who first taught ${L(r.of!)}`
     : r.role === 'founder' ? `who founded ${L(r.of!)}` : r.role === 'rebel' ? `who raised ${L(r.of!)}` : `who led the hosts of ${L(r.of!)}`;
@@ -1840,7 +1844,7 @@ function famine(x: Ctx, year: number): void {
   if (st) ids.push(st.id);
   emit(
     x, year, 'famine', ids, centre.cell,
-    `The rains failed${st ? ` in ${L(st.id)}` : ''}. Famine struck ${L(centre.id)}${hit.size > 1 ? ` and ${hit.size - 1} ${hit.size === 2 ? 'town' : 'towns'} round it` : ''}${emptied ? `; ${emptied} did not survive` : ''}.`,
+    `The rains failed${st ? ` in ${L(st.id)}` : ''}. Famine struck ${L(centre.id)}${hit.size === 2 ? ' and a town near it' : hit.size > 2 ? ` and ${hit.size - 1} towns round it` : ''}${emptied ? `; ${emptied} did not survive` : ''}.`,
     (hit.size < 5 ? 10 : 20) + Math.min(32, hit.size * 1.6), 'famine',
   );
 }

@@ -208,7 +208,7 @@ const EPITHETS: Record<string, string[]> = {
   prophet: ['the Prophet', 'the Seer', 'the Enlightened'],
   law: ['the Lawgiver', 'the Scribe-King'],
   builder: ['the Builder', 'the Magnificent'],
-  wise: ['the Wise', 'the Clever', 'the Far-Seeing'],
+  wise: ['the Wise', 'the Clever', 'the Far-Seeing', 'the Curious', 'the Maker', 'the Patient', 'the Thinker'],
   explorer: ['the Navigator', 'Far-Sailor', 'the Wanderer'],
   founder: ['the Founder', 'the Wanderer', 'the Pathfinder'],
   general: ['the Lion', 'the Shield', 'the Unbeaten'],

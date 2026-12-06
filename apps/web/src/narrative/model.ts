@@ -98,14 +98,14 @@ export class EventIndex {
     }
     const index = this.h.index, people = this.h.people;
     for (let i = this.done; i < ev.length; i++) {
-      const ids = idsOf(ev[i]);
-      // An event that names a person belongs to the thread of their house too.
-      let all = ids;
-      for (const id of ids) {
-        const ref = index[id];
+      // An event that names a person belongs to the thread of their house too. Each id once.
+      const all: string[] = [];
+      for (const id of idsOf(ev[i])) if (!all.includes(id)) all.push(id);
+      for (let k = 0, n = all.length; k < n; k++) {
+        const ref = index[all[k]];
         if (!ref || ref.kind !== 'person') continue;
         const fam = people[ref.idx].family;
-        if (!all.includes(fam) && !ids.includes(fam)) (all === ids ? (all = ids.slice()) : all).push(fam);
+        if (!all.includes(fam)) all.push(fam);
       }
       for (const id of all) {
         const l = this.byEntity.get(id);
@@ -622,7 +622,7 @@ export function describe(h: History, id: string, view: YearView): string {
   }
   if (ref.kind === 'family') {
     const f = h.families[ref.idx];
-    return `House, begun in ${f.founded}${f.ended !== null ? `, ended ${f.ended}` : ''}`;
+    return `Begun in ${f.founded}${f.ended !== null && f.ended <= view.year ? `, ended ${f.ended}` : ''}`;
   }
   if (ref.kind === 'landmark') return cap(h.landmarks[ref.idx].kind.replace('-', ' '));
   return KIND_LABEL[ref.kind];

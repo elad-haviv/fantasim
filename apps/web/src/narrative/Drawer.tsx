@@ -33,6 +33,9 @@ const GRUDGE_WORD: Record<string, string> = {
   usurped: 'A throne taken', conquered: 'A realm conquered', killed: 'A killing', 'passed-over': 'An heir passed over', challenged: 'A challenge',
 };
 
+/** Pieces of a sentence to run on after a colon: the first word keeps its small letter. */
+const lower = (parts: { text: string; id?: string }[]) => parts.map((x, k) => (k === 0 && !x.id ? { ...x, text: x.text.charAt(0).toLowerCase() + x.text.slice(1) } : x));
+
 /** A person as a small card in a family tree: the name, a word for what they were, their years. Click to walk to them. */
 function Card({ c, year, self, onOpen }: { c: KinCard; year: number; self?: boolean; onOpen: (id: string) => void }) {
   const dead = c.died !== null && c.died <= year;
@@ -272,7 +275,7 @@ export function Drawer(p: DrawerProps) {
                     {g.since}
                   </button>
                   <span>
-                    {GRUDGE_WORD[g.kind]}, held against {nameAt(g.against)}: <Sentence parts={partsOf(h, g.cause, g.since)} onOpen={p.onOpen} followed={p.followed} />.
+                    {GRUDGE_WORD[g.kind]}, held against {nameAt(g.against)}: <Sentence parts={lower(partsOf(h, g.cause, g.since))} onOpen={p.onOpen} followed={p.followed} />.
                     <small>{g.settled !== null && g.settled <= cut ? ` Laid to rest in ${g.settled}.` : ` Still remembered${year > g.since ? `, ${year - g.since} years on` : ''}.`}</small>
                   </span>
                 </li>
@@ -283,7 +286,7 @@ export function Drawer(p: DrawerProps) {
                     {g.since}
                   </button>
                   <span>
-                    {nameAt(g.holder)} holds it against them: <Sentence parts={partsOf(h, g.cause, g.since)} onOpen={p.onOpen} followed={p.followed} />.
+                    {nameAt(g.holder)} holds it against them: <Sentence parts={lower(partsOf(h, g.cause, g.since))} onOpen={p.onOpen} followed={p.followed} />.
                     <small>{g.settled !== null && g.settled <= cut ? ` Laid to rest in ${g.settled}.` : ' Not forgiven.'}</small>
                   </span>
                 </li>

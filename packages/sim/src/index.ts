@@ -4,7 +4,7 @@
  * It turns a built planet (`Terrain` from `@fantasim/terrain`) and the history settings kept in
  * the world file (`SimSettings` from `@fantasim/core`: a seed, the starting peoples, rule
  * switches, pins and locks) into a `History`: one typed chronicle of events, plus enough about
- * every settlement, state, culture, faith, ruler, war and landmark to show the world as it
+ * every settlement, state, culture, faith, person, house, discovery, war and landmark to show the world as it
  * stood in any year. It is pure: no DOM, no clock, no `Math.random`. The same inputs give the
  * same history, byte for byte.
  *
@@ -15,7 +15,7 @@
  *   again later to run further; nothing is redone. `runToAsync` does the same and lets the
  *   thread breathe between chunks.
  * - `viewAt(history, year)` gives one year: lists of settlements, states (with ruler and capital),
- *   cultures, faiths, landmarks and routes, and typed arrays per cell for the overlays. It costs
+ *   cultures, faiths, landmarks, routes, the living notable people and the discoveries, and typed arrays per cell for the overlays. It costs
  *   a few milliseconds, so it can be called on every step of a scrub.
  * - `eventText(history, event)` / `eventParts(history, event)` turn an event into a sentence, or
  *   into pieces whose names carry ids for linking.
@@ -81,13 +81,26 @@
  * | State | `st:<founding capital's cell>:<year>` | renames, a change of rank (chiefdom to kingdom), moving its capital, conquering or uniting with others, losing provinces | it breaks away from another (the parent keeps its id; `parent` links them), or rises from a collapse (the collapsed state ends; each successor is new) |
  * | Culture | `c:<cell>:<year>` | spreading, shrinking, losing a daughter culture | it splits off (the daughter is new; `parent` links them) |
  * | Faith | `f:<cell>:<year>` | spreading, losing a schism | it breaks away in a schism |
- * | Ruler | `r:<state id>:<year of accession>` | | |
+ * | Person | `p:<cell of birth>:<year of birth>:<tag>`; the tag is a hash of who bore them (mother and birth order) or what raised them up (the town and year) | a crown, a regnal number, an epithet, moving, marrying into another house | never |
+ * | House | `h:<founder's id without its p:>` | renames, its people moving or ruling elsewhere | a passed-over heir goes their own way: the cadet house is new and `parent` links them |
+ * | Discovery | `d:<kind>` | being lost and worked out again (`finds` lists each time) | never |
  * | War | `w:<attacker's state id>:<year declared>` | | |
  * | Landmark | `lm:<kind>:<cell>` (natural), `lm:<kind>:<cell>:<year>` (made by history) | renames | |
  *
  * In a union or a conquest the larger or winning state keeps its id and the other ends, with
  * `heir` naming the state that took it over. `idx` fields are positions in this history's
  * lists: fast for the per-cell layers, but they do change between runs, so store ids.
+ *
+ * ## People
+ *
+ * `history.people` holds everyone ever tracked by name and `history.families` their houses.
+ * A ruler is a person: `state.rulerT` is a timeline of positions in `history.people`. Read one
+ * with `roleAt(person, year)` and `titleAt(history, person, year)` (what they were then),
+ * `traitWords(person.traits)` (the traits that stand out, as words), `kinOf(history, id)`
+ * (parents, brothers and sisters, spouses, children) and `familyOf(history, id)`. `father` and
+ * `mother` always name people on record, so a tree walks up to a founder and stops. The living
+ * are capped by `settings.notables` (`perState`, `total`); someone dropped keeps their record
+ * and gets a `faded` year.
  *
  * ## Edits
  *

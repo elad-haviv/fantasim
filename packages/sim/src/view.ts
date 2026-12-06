@@ -248,7 +248,7 @@ export function viewAt(h: History, year: number): YearView {
     const st = home >= 0 && alive[home] ? stOf[home] : -1;
     const role = roleAt(p, year);
     view.people.push({
-      id: p.id, idx: p.idx, name: nameOf(h, p.id, year), female: p.female, age: year - p.born, role: role ? role.role : null,
+      id: p.id, idx: p.idx, name: h.renames[p.id] || spanAt(p.names, year), female: p.female, age: year - p.born, role: role ? role.role : null,
       title: titleAt(h, p, year, role), home: home >= 0 && alive[home] ? S[home].id : null, state: st >= 0 ? h.states[st].id : null,
       family: p.family, epithet: p.epithetYear !== null && p.epithetYear < year ? p.epithet : null,
     });
@@ -333,6 +333,10 @@ export function roleAt(p: Person, year: number): RoleSpan | null {
 }
 
 /** How to call a person in a year: "Queen", "Heir", "Leader", "Daughter of Asha". */
+/** A person's name in a year, without the general lookup: their names hold no other names. */
+function personName(h: History, id: string, year: number): string {
+  return h.renames[id] || spanAt(h.people[h.index[id].idx].names, year);
+}
 export function titleAt(h: History, p: Person, year: number, role: RoleSpan | null = roleAt(p, year)): string {
   if (role) {
     if (role.role === 'ruler' && role.of && h.index[role.of]) {
@@ -342,8 +346,9 @@ export function titleAt(h: History, p: Person, year: number, role: RoleSpan | nu
     }
     return ROLE_TITLE[role.role];
   }
-  for (const id of [p.father, p.mother]) if (id) return `${p.female ? 'Daughter' : 'Son'} of ${nameOf(h, id, year)}`;
-  for (const id of p.spouses) return `${p.female ? 'Wife' : 'Husband'} of ${nameOf(h, id, year)}`;
+  const parent = p.father ?? p.mother;
+  if (parent) return `${p.female ? 'Daughter' : 'Son'} of ${personName(h, parent, year)}`;
+  if (p.spouses.length) return `${p.female ? 'Wife' : 'Husband'} of ${personName(h, p.spouses[0], year)}`;
   return 'Of ' + nameOf(h, p.family, year);
 }
 
