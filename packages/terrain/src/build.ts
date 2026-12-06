@@ -91,7 +91,36 @@ export function buildTerrain(body: Body): Terrain {
     biomeCounts[b]++;
     if (e > 0) land++;
   }
-  const { down, flux, rivers } = buildRivers(mesh, elev, moist, temp);
+  // A river ends where the map draws the coast: the first place between its last land cell and the sea cell where
+  // the height drops under the sea, found on the height function itself with samples far finer than a cell (as the
+  // map sees it when zoomed in), not half way between two cell centres.
+  const fine = spacing / 16;
+  const shore = (a: number, b: number): number => {
+    const at = (t: number) => {
+      const x = xyz[a * 3] + (xyz[b * 3] - xyz[a * 3]) * t, y = xyz[a * 3 + 1] + (xyz[b * 3 + 1] - xyz[a * 3 + 1]) * t;
+      const z = xyz[a * 3 + 2] + (xyz[b * 3 + 2] - xyz[a * 3 + 2]) * t;
+      const len = Math.hypot(x, y, z) || 1;
+      return rawHeight(P, x / len, y / len, z / len, fine) - P.sea;
+    };
+    const STEPS = 8;
+    let lo = 0, hi = 1;
+    for (let k = 0; k <= STEPS; k++) {
+      if (at(k / STEPS) <= 0) {
+        hi = k / STEPS;
+        break;
+      }
+      lo = k / STEPS;
+    }
+    if (hi === 0) return 0; // seen this finely, the cell's own centre is already under water
+    if (lo === 1) return 1;
+    for (let k = 0; k < 6; k++) {
+      const mid = (lo + hi) / 2;
+      if (at(mid) <= 0) hi = mid;
+      else lo = mid;
+    }
+    return (lo + hi) / 2;
+  };
+  const { down, flux, rivers } = buildRivers(mesh, elev, moist, temp, shore);
   const raster = rasterize(mesh, biome, elev);
   const t1 = typeof performance !== 'undefined' ? performance.now() : Date.now();
   return {

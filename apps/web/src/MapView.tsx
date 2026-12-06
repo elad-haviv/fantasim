@@ -108,10 +108,18 @@ function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: n
   }
 }
 
-function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: string) {
+/** Screen places of the mesh's cells, kept between frames so a moving map does not make new lists sixty times a second. */
+let meshBuf: { n: number; sx: Float32Array; sy: Float32Array; ok: Uint8Array } | null = null;
+
+/**
+ * The cell mesh, edge by edge. Only edges on screen are drawn. `thin` above 1 draws the edges of one cell in every
+ * `thin`: a lighter picture for a frame that has to be quick.
+ */
+function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: string, thin = 1) {
   const { tris, xyz, n } = T.mesh;
-  const sx = new Float32Array(n), sy = new Float32Array(n);
-  const ok = new Uint8Array(n);
+  if (!meshBuf || meshBuf.n !== n) meshBuf = { n, sx: new Float32Array(n), sy: new Float32Array(n), ok: new Uint8Array(n) };
+  const { sx, sy, ok } = meshBuf;
+  ok.fill(0);
   for (let i = 0; i < n; i++) {
     const s = projectXYZ(F, xyz[i * 3], xyz[i * 3 + 1], xyz[i * 3 + 2]);
     if (s && s[0] > -40 && s[0] < F.w + 40 && s[1] > -40 && s[1] < F.h + 40) {
@@ -128,6 +136,7 @@ function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: stri
     for (let k = 0; k < 3; k++) {
       const a = tris[t + k], b = tris[t + ((k + 1) % 3)];
       if (a > b || !ok[a] || !ok[b]) continue; // each edge once
+      if (thin > 1 && a % thin) continue;
       if (Math.abs(sx[a] - sx[b]) + Math.abs(sy[a] - sy[b]) > jump) continue;
       ctx.moveTo(sx[a], sy[a]);
       ctx.lineTo(sx[b], sy[b]);
@@ -193,6 +202,9 @@ export function MapView(props: MapProps) {
     let prev = 0;
     let fpsSum = 0, fpsN = 0, fpsAt = 0;
     let cellsShown: Terrain | null = null;
+    /** While the map moves, the cell mesh is thinned by this much to keep the frame rate. 1 is every edge. */
+    let meshThin = 1;
+    let lastDt = 0;
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -214,6 +226,7 @@ export function MapView(props: MapProps) {
       if (wasMoving && !moving) dirty.current = true; // settle: one sharp frame
       if (moving && wasMoving && prev) {
         const dt = now - prev;
+        lastDt = dt;
         fpsSum += dt;
         fpsN++;
         // Hold the frame rate while the map is being moved by drawing fewer pixels, then sharpen when it rests.
@@ -251,7 +264,16 @@ export function MapView(props: MapProps) {
       ctx.clearRect(0, 0, w, h);
       if (p.terrain) {
         if (p.rivers) drawRivers(ctx, F, p.terrain, p.view.zoom, INKS[p.style].river);
-        if (p.mesh && !moving) drawMesh(ctx, F, p.terrain, INKS[p.style].mesh);
+        if (p.mesh) {
+          // The mesh stays on while the map moves. If drawing every edge would cost the frame rate, fewer are drawn
+          // until the map rests.
+          const t0 = performance.now();
+          drawMesh(ctx, F, p.terrain, INKS[p.style].mesh, moving ? meshThin : 1);
+          const ms = performance.now() - t0;
+          if (!moving) meshThin = 1;
+          else if (ms > 6 || (lastDt > 34 && quality <= 0.36)) meshThin = Math.min(8, meshThin * 2);
+          else if (ms * 2 < 4 && lastDt < 20 && meshThin > 1) meshThin /= 2;
+        }
       }
       const m = p.marks;
       scene.current = drawMarks(ctx, F, {

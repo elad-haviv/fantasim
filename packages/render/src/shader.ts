@@ -27,10 +27,11 @@ float gn(vec3 p,uint s){ivec3 i=ivec3(floor(p));vec3 f=fract(p);vec3 u=f*f*f*(f*
  return 1.25*mix(mix(mix(gd(i,f,s),gd(i+ivec3(1,0,0),f-vec3(1,0,0),s),u.x),mix(gd(i+ivec3(0,1,0),f-vec3(0,1,0),s),gd(i+ivec3(1,1,0),f-vec3(1,1,0),s),u.x),u.y),
   mix(mix(gd(i+ivec3(0,0,1),f-vec3(0,0,1),s),gd(i+ivec3(1,0,1),f-vec3(1,0,1),s),u.x),mix(gd(i+ivec3(0,1,1),f-vec3(0,1,1),s),gd(i+ivec3(1,1,1),f-vec3(1),s),u.x),u.y),u.z);}
 float cell(vec3 p,uint s){ivec3 i=ivec3(floor(p));vec3 f=fract(p);float d=9.;for(int x=-uOne;x<=uOne;x++)for(int y=-uOne;y<=uOne;y++)for(int z=-uOne;z<=uOne;z++){ivec3 c=ivec3(x,y,z);vec3 r=vec3(c)+hv(h3(i+c,s))-f;d=min(d,dot(r,r));}return sqrt(d);}
-// Fractal sum. fpx is the size of a pixel in noise units: octaves finer than a pixel fade out.
+// Fractal sum. fpx is the size of a pixel in noise units: octaves finer than a pixel fade out, except a pattern's
+// first octave (its main shape), which always stays. kind 0 is fine grain: FBM whose first octave fades too.
 float fb(vec3 q,int oct,float gain,float lac,uint s,float fpx,int kind){float a=1.,f=1.,sum=0.,nrm=0.;
- int n10=min(oct,10);for(int k=0;k<n10;k++){float w=a*(1.-smoothstep(.22,.5,f*fpx));if(w>.0005){float n=gn(q*f+float(k)*3.7,s+uint(k));
-  if(kind==2){n=1.-sqrt(n*n+.0009)*1.6;n=n*n*2.-1.;}else if(kind==3){n=sqrt(n*n+.01)*2.2-1.;}else if(kind==4){n=sqrt(abs(n))*2.-1.1;}
+ int n10=min(oct,10);for(int k=0;k<n10;k++){float w=(k==0&&kind>0)?a:a*(1.-smoothstep(.22,.5,f*fpx));if(w>.0005){float n=gn(q*f+float(k)*3.7,s+uint(k));
+  if(kind==2){n=1.-sqrt(n*n+.0009)*1.6;n=n*n*2.-1.;}else if(kind==3){n=sqrt(n*n+.01)*2.2-.47;}else if(kind==4){n=sqrt(abs(n))*2.-.81;}
   sum+=n*w;}nrm+=a;a*=gain;f*=lac;}
  return sum/max(nrm,.001);}
 // A layer's picture, read at a point on the sphere. Equirectangular, north in the first row. No picture: mid grey, clear.
@@ -67,12 +68,13 @@ float blendH(int b,float h,float v,float op){float u=v*.5+.5;
  if(b==10)return mix(h,u<.5?2.*h*u:1.-2.*(1.-h)*(1.-u),op);if(b==11)return mix(h,(1.-2.*u)*h*h+2.*u*h,op);
  return mix(h,clamp(h/max(u,.05),0.,1.),op);}
 // q is where the layers from here on are read; o is one more push that only the very next layer gets.
-float height(vec3 p,float px){float h=.5;vec3 q=p,o=vec3(0.);bool once=false;
+// any is the most a shaping layer got through here: with none the planet is a smooth ball, without the fine grain.
+float height(vec3 p,float px){float h=.5,any=0.;vec3 q=p,o=vec3(0.);bool once=false;
  for(int i=0;i<uN;i++){vec3 r=q;if(once){r=normalize(q+o);once=false;}
   int role=int(uD[i].x);if(role==2)continue;float op=uA[i].z;if(op<=0.)continue;vec4 pr=probe(i,r,h,px,role==1,true);op*=pr.x;
   if(role==1){vec3 d=op*BEND*pr.yzw;if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
-  h=blendH(int(uA[i].y),h,pr.w,op);}
- h+=.022*fb(p*40.+3.,9,.55,2.,uint(uSeed)+501u,40.*px,1);
+  h=blendH(int(uA[i].y),h,pr.w,op);any=max(any,op);}
+ if(any>0.)h+=min(1.,any*10.)*.022*fb(p*40.+3.,9,.55,2.,uint(uSeed)+501u,40.*px,0);
  return h;}
 // A colour layer's colour at a point; alpha is how much of the point it covers before its opacity.
 vec4 layerC(int i,vec3 r,float pat,float e,float t,float m){int by=int(uK1[i].w);
@@ -93,7 +95,7 @@ vec3 paint(vec3 col,vec3 p,float px,float h,float e,float t,float m,float shd){v
   else if(bm==1)k=col*k;else if(bm==2)k=1.-(1.-col)*(1.-k);else k=mix(2.*col*k,1.-2.*(1.-col)*(1.-k),step(.5,col));
   col=mix(col,k,op*c.a);}
  return col;}
-float elev(float h){float c=h-uSea;return c>0.?pow(clamp(c/(1.-uSea),0.,1.),uCurve):c/max(uSea,.05);}
+float elev(float h){float c=h-uSea;return c>0.?pow(clamp(c/max(1.-uSea,.02),0.,1.),uCurve):c/max(uSea,.05);}
 float tempF(vec3 p,float e){return clamp(1.03-pow(abs(p.z),1.3)*(1.3-uTilt*.45)-max(e,0.)*.55+uTemp+gn(p*3.+9.,91u)*.07,0.,1.);}
 float moistF(vec3 p,float px){float n=fb(p*2.3+5.,5,.5,2.,uint(uSeed)+77u,2.3*px,1)*1.6*.5+.5;float lat=asin(clamp(p.z,-1.,1.));float band=.5+.4*cos(lat*6.);return clamp(mix(n,band,.4)+uWet,0.,1.);}
 // Land colour from climate. sat picks the satellite palette over the parchment one.
@@ -188,7 +190,13 @@ void main(){
  else if(uOv==2){
   // biomes come from the cells the worker computed; a little warp keeps cell edges from reading as polygons
   vec2 uv=vec2(lon/(2.*PI)+.5,.5-lat/PI)+vec2(gn(p*55.,61u),gn(p*55.+9.,62u))*.0018;
-  int id=int(texture(uCell,uv).r*255.+.5);oc=uPal[clamp(id,0,15)];has=true;}
+  int id=int(texture(uCell,uv).r*255.+.5);
+  // The cells are far coarser than the inked coast, so the overlay keeps to the coast as drawn: where this pixel is
+  // sea it is painted as sea, and where it is land that the cell calls sea it gets the biome of its own climate
+  // (the rule of biomeOf in @fantasim/terrain). Ids 0 to 2 are the sea biomes.
+  if(!land){if(id>2)id=seaice?2:(e<-.35?0:1);}
+  else if(id<3)id=e>.72?14:t<.12?3:e>.45?13:t<.24?4:t<.42?(m>.45?5:6):t<.68?(m>.55?7:m>.3?8:9):(m>.6?10:m>.35?11:12);
+  oc=uPal[clamp(id,0,15)];has=true;}
  else if(uOv==3){oc=land?ramp(m,vec3(.86,.74,.48),vec3(.80,.85,.58),vec3(.38,.68,.62),vec3(.14,.30,.62)):mix(vec3(.66,.83,.92),vec3(.10,.22,.48),smoothstep(0.,.7,-e));has=true;}
  if(has)col=mix(col,oc*(land?(.7+.35*sh):1.),a);
  if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3*rim);}
@@ -196,8 +204,16 @@ void main(){
  // In the satellite style it is a faint dark blue edge, and cloud hides it.
  float coast=(1.-smoothstep(.3,1.5,abs(c)/fw))*rim;col=sat?mix(col,vec3(.03,.10,.20),coast*.35*(1.-cloud)):mix(col,ink,coast*.92);
  // The grid is dark ink on parchment and pale on the satellite picture, where dark lines vanish into the sea.
- if(uGrat==1){vec2 gg=vec2(lon,lat)/(PI/12.);vec2 gw=max(fwidth(gg),1e-5);
-  if(gw.x<.5){vec2 gl=abs(fract(gg+.5)-.5)/gw;float ln=1.-smoothstep(0.,1.2,min(gl.x,gl.y));col=mix(col,sat?vec3(.92,.96,1.):ink,ln*(sat?.3:.22)*rim);}}
+ // A line every 15 degrees. How wide a pixel is in longitude comes from the slope of p, not of the longitude itself,
+ // which jumps at the 180th meridian and spins at the poles: so no line is lost there. Towards a pole the meridians
+ // crowd together and thin out smoothly, first to one in three (45 degrees), then to the four that meet at the pole.
+ if(uGrat==1){float r2=max(p.x*p.x+p.y*p.y,1e-9);
+  float gx=max((abs(p.x*ddx.y-p.y*ddx.x)+abs(p.x*ddy.y-p.y*ddy.x))/r2/(PI/12.),1e-5),gy=max(fwidth(lat)/(PI/12.),1e-5);
+  vec3 gv=gx/vec3(1.,3.,6.);
+  vec3 lm=(1.-smoothstep(0.,1.2,abs(fract(lon/(PI/12.)/vec3(1.,3.,6.)+.5)-.5)/gv))*vec3(1.-smoothstep(.12,.3,gv.x),1.-smoothstep(.12,.3,gv.y),1.);
+  // the parallels; the one at 90 degrees is the pole itself and is left out
+  float lp=(1.-smoothstep(0.,1.2,abs(fract(lat/(PI/12.)+.5)-.5)/gy))*step(abs(lat),PI/2.-PI/24.);
+  float ln=max(max(lm.x,lm.y),max(lm.z,lp));col=mix(col,sat?vec3(.92,.96,1.):ink,ln*(sat?.3:.22)*rim);}
  if(uProj==1){col*=.55+.45*smoothstep(0.,.5,q.z);}
  float al=clamp(edge+.5,0.,1.);o=vec4(col*al,al);
  if(uProj==1&&al<1.){float g=(1.-smoothstep(1.,1.06,length(s)))*.3*(1.-al);o+=vec4(vec3(.45,.6,.8)*g,g);}}`;

@@ -58,8 +58,12 @@ export function cell(x: number, y: number, z: number, s: number): number {
 /**
  * Fractal sum. `fpx` is the size of one sample (a pixel or a cell) in noise
  * units: octaves finer than a sample fade out, which is what lets detail grow
- * as you zoom without shimmering.
- * kind: 1 FBM, 2 ridged, 3 billow, 4 turbulence.
+ * as you zoom without shimmering. The first octave of a layer's pattern never
+ * fades: it is the pattern's main shape, and without it a coarse mesh or a small
+ * thumbnail would see nothing at all where the map shows land.
+ * kind: 1 FBM, 2 ridged, 3 billow, 4 turbulence, and 0 is fine grain (FBM whose
+ * first octave fades like the rest, so it vanishes when the samples are coarse).
+ * Billow and turbulence are centred so that, like FBM, about half of the pattern is above zero.
  */
 export function fb(
   x: number, y: number, z: number,
@@ -68,7 +72,7 @@ export function fb(
   let a = 1, f = 1, sum = 0, nrm = 0;
   for (let k = 0; k < 10; k++) {
     if (k >= oct) break;
-    const w = a * (1 - smoothstep(0.22, 0.5, f * fpx));
+    const w = k === 0 && kind > 0 ? a : a * (1 - smoothstep(0.22, 0.5, f * fpx));
     if (w > 0.0005) {
       const o = k * 3.7;
       let n = gn(x * f + o, y * f + o, z * f + o, (s + k) >>> 0);
@@ -76,8 +80,8 @@ export function fb(
         // A slightly rounded crest; a true |n| leaves knife edges that show as seams when zoomed in.
         n = 1 - Math.sqrt(n * n + 0.0009) * 1.6;
         n = n * n * 2 - 1;
-      } else if (kind === 3) n = Math.sqrt(n * n + 0.01) * 2.2 - 1;
-      else if (kind === 4) n = Math.sqrt(Math.abs(n)) * 2 - 1.1;
+      } else if (kind === 3) n = Math.sqrt(n * n + 0.01) * 2.2 - 0.47;
+      else if (kind === 4) n = Math.sqrt(Math.abs(n)) * 2 - 0.81;
       sum += n * w;
     }
     nrm += a;
@@ -186,6 +190,9 @@ export function rawHeight(P: PackedStack, x: number, y: number, z: number, px: n
   // from here on; (ox, oy, oz) is one more push that only the very next layer gets.
   let qx = x, qy = y, qz = z;
   let ox = 0, oy = 0, oz = 0, once = false;
+  // The most any shaping layer got through here. With none (no layers, all muted, or all masked out) the
+  // planet is a smooth ball: the fine grain below is only added to land that some layer has shaped.
+  let shaped = 0;
   for (let i = 0; i < P.n; i++) {
     let rx = qx, ry = qy, rz = qz;
     if (once) {
@@ -216,15 +223,16 @@ export function rawHeight(P: PackedStack, x: number, y: number, z: number, px: n
       continue;
     }
     h = blendHeight(P.a[i * 4 + 1] | 0, h, layerValue(P, i, rx, ry, rz, px), op);
+    if (op > shaped) shaped = op;
   }
-  h += 0.022 * fb(x * 40 + 3, y * 40 + 3, z * 40 + 3, 9, 0.55, 2, ((P.seed | 0) + 501) >>> 0, 40 * px, 1);
+  if (shaped > 0) h += Math.min(1, shaped * 10) * 0.022 * fb(x * 40 + 3, y * 40 + 3, z * 40 + 3, 9, 0.55, 2, ((P.seed | 0) + 501) >>> 0, 40 * px, 0);
   return h;
 }
 
 /** Elevation relative to the sea: -1 (deepest) .. 0 (shore) .. 1 (highest). */
 export function elevation(P: PackedStack, h: number): number {
   const c = h - P.sea;
-  return c > 0 ? Math.pow(clamp(c / (1 - P.sea), 0, 1), P.curve) : c / Math.max(P.sea, 0.05);
+  return c > 0 ? Math.pow(clamp(c / Math.max(1 - P.sea, 0.02), 0, 1), P.curve) : c / Math.max(P.sea, 0.05);
 }
 
 /** Temperature, 0 (frozen) .. 1 (hot). */

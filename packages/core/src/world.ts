@@ -9,7 +9,7 @@ import { SIMULATOR_VERSION, cleanSim, type SimSettings } from './simulation';
 
 export const APP_VERSION = '0.1.0';
 /** Bump when the same inputs would give a different planet. */
-export const GENERATOR_VERSION = 'terrain-1';
+export const GENERATOR_VERSION = 'terrain-2';
 /** 0: a flat list of planets. 1: star systems, moons, planes and the sky settings. */
 export const FORMAT_VERSION = 1;
 export const FILE_EXTENSION = '.fantasim';
@@ -769,7 +769,10 @@ export function packStack(body: Body): PackedStack {
     const role = Math.max(0, ROLES.indexOf(l.role ?? 'height'));
     // A layer mask whose layer is missing acts as no mask.
     const masked = l.mask === 'layer' && l.maskLayer >= 0 && l.maskLayer < st.length && l.maskLayer !== i;
-    const mask = l.mask === 'layer' && !masked ? 0 : MASKS.indexOf(l.mask);
+    // A soloed layer is shown on its own, so a mask that reads the height so far (inland only) has nothing to
+    // read: the layers under it are switched off. It lets the layer through everywhere while it is soloed.
+    const blind = anySolo && l.solo && l.mask === 'inland';
+    const mask = blind || (l.mask === 'layer' && !masked) ? 0 : MASKS.indexOf(l.mask);
     a.set([NOISE_TYPES.indexOf(l.type), BLEND_MODES.indexOf(l.blend), on ? l.op : 0, l.scale], i * 4);
     b.set([l.oct, l.gain, l.lac, l.warp], i * 4);
     c.set([l.seed, mask, l.contrast, l.offset], i * 4);

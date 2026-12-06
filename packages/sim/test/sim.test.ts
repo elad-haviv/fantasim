@@ -199,8 +199,10 @@ describe('what a history holds', () => {
       expect(v.totals.pop).toBeGreaterThanOrEqual(0);
       for (const s of v.settlements) expect(v.cells.settlement[s.cell]).toBe(s.idx + 1);
     }
-    // The yearly count and the view agree at the end of the run.
-    expect(Math.abs(viewAt(h, 600).totals.pop - h.stats.pop[600])).toBeLessThan(h.stats.pop[600] * 0.001 + 100);
+    // The yearly count and the view agree at the end of the run. Not to the last person: a town's five-yearly sample
+    // is taken before the year's wars and disasters, the yearly count after them, so a war in year 600 (there is one
+    // on this planet since generator terrain-2) leaves the view up to a couple of percent above the count.
+    expect(Math.abs(viewAt(h, 600).totals.pop - h.stats.pop[600])).toBeLessThan(h.stats.pop[600] * 0.02 + 100);
   });
 
   it('shows each year as it was', () => {

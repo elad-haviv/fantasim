@@ -4,7 +4,7 @@ import {
   packStack, parseWorld, rerollSeed, selectBody, skyFacts, withBody, type Body,
 } from '@fantasim/core';
 import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
-import { PROJECTIONS, nextProjection, zoomView } from '@fantasim/render';
+import { PROJECTIONS, isTilted, nextProjection, northUp, withProjection, zoomView } from '@fantasim/render';
 import { BIOMES, terrainKey as keyOfTerrain, type Terrain } from '@fantasim/terrain';
 import { MapView, type HoverInfo } from './MapView';
 import { MarkCard } from './marks/MarkCard';
@@ -274,7 +274,7 @@ export function App() {
       if (e.key.startsWith('Arrow') && el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return;
       if (!ko && stateRef.current.marks.key(e)) return e.preventDefault();
       const step = 0.35 / p.view.zoom;
-      if (k === 'g') setPrefs({ view: { ...p.view, proj: nextProjection(p.view.proj) } });
+      if (k === 'g') setPrefs({ view: withProjection(p.view, nextProjection(p.view.proj)) });
       else if (k === 's') setPrefs({ mapStyle: p.mapStyle === 'satellite' ? 'atlas' : 'satellite' });
       else if (k === 'o') setPrefs({ overlay: OVERLAYS[(OVERLAYS.findIndex((o) => o.value === p.overlay) + 1) % OVERLAYS.length].value });
       else if (k === 'r') reroll();
@@ -458,7 +458,7 @@ export function App() {
               title="Map shape (G for the next)"
               value={prefs.view.proj}
               onChange={(e) => {
-                setPrefs({ view: { ...prefs.view, proj: e.target.value as Projection } });
+                setPrefs({ view: withProjection(prefs.view, e.target.value as Projection) });
                 e.target.blur(); // so the map keys work again straight away
               }}
             >
@@ -522,10 +522,15 @@ export function App() {
                   onChange: (clouds) => setPrefs({ clouds }),
                 },
                 ...(prefs.advanced
-                  ? [{ key: 'cells', label: 'Cells', title: 'The cell mesh the planet is computed on. Drawn when the map is still.', checked: prefs.mesh, onChange: (mesh: boolean) => setPrefs({ mesh }) }]
+                  ? [{ key: 'cells', label: 'Cells', title: 'The cell mesh the planet is computed on.', checked: prefs.mesh, onChange: (mesh: boolean) => setPrefs({ mesh }) }]
                   : []),
               ]}
             />
+            {isTilted(prefs.view) && (
+              <button type="button" onClick={() => setPrefs({ view: northUp(prefs.view) })} title="Set the map upright again, with north at the top">
+                North up
+              </button>
+            )}
             {prefs.view.zoom !== 1 && (
               <button type="button" onClick={() => setPrefs({ view: { ...prefs.view, zoom: 1 } })} title="Show the whole planet">
                 Whole planet

@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BLEND_MODES, DISTORT_REACH, MASKS, NOISE_TYPES, PRESET_NAMES, currentBody, greyToUrl, makeLayer, newBody, packStack, parseWorld,
+  BLEND_MODES, DISTORT_REACH, GENERATOR_VERSION, MASKS, NOISE_TYPES, PRESET_NAMES, currentBody, greyToUrl, makeLayer, newBody, packStack, parseWorld,
   type Layer,
 } from '@fantasim/core';
-import golden from './golden-terrain-1.json';
+import golden from './golden-terrain-2.json';
 import {
-  BIOMES, biomeOf, blendHeight, buildMesh, buildTerrain, cell, fb, gn, imageValue, layerValue, maskValue, nearestCell, rawHeight,
+  BIOMES, biomeOf, blendHeight, buildMesh, buildTerrain, cell, elevation, fb, gn, imageValue, layerValue, maskValue, nearestCell, rawHeight,
 } from '../src';
 
 describe('noise', () => {
@@ -37,10 +37,18 @@ describe('noise', () => {
       expect(d).toBeLessThan(1.8);
     }
   });
-  it('fades octaves finer than one sample', () => {
-    // With a huge sample size every octave is finer than a sample, so nothing is left.
-    expect(fb(0.3, 0.4, 0.5, 6, 0.5, 2, 1, 10, 1)).toBe(0);
-    expect(fb(0.3, 0.4, 0.5, 6, 0.5, 2, 1, 0.0001, 1)).not.toBe(0);
+  it('fades octaves finer than one sample, but never a pattern\'s first octave', () => {
+    // Fine grain (kind 0): with a huge sample size every octave is finer than a sample, so nothing is left.
+    expect(fb(0.3, 0.4, 0.5, 6, 0.5, 2, 1, 10, 0)).toBe(0);
+    expect(fb(0.3, 0.4, 0.5, 6, 0.5, 2, 1, 0.0001, 0)).not.toBe(0);
+    // A layer's pattern (kinds 1 to 4) keeps its first octave however coarse the samples: what is left is that octave alone.
+    for (const kind of [1, 2, 3, 4]) {
+      const coarse = fb(0.3, 0.4, 0.5, 6, 0.5, 2, 1, 10, kind);
+      expect(coarse).not.toBe(0);
+      expect(coarse).toBeCloseTo(fb(0.3, 0.4, 0.5, 1, 0.5, 2, 1, 0.0001, kind) / (1 + 0.5 + 0.25 + 0.125 + 0.0625 + 0.03125), 12);
+    }
+    // Fine samples: all six octaves are there, and fine grain is plain FBM.
+    expect(fb(0.3, 0.4, 0.5, 6, 0.5, 2, 1, 0.0001, 0)).toBe(fb(0.3, 0.4, 0.5, 6, 0.5, 2, 1, 0.0001, 1));
   });
   it('gives the same height for the same inputs', () => {
     const P = packStack(newBody('Continents', 7341));
@@ -177,14 +185,97 @@ const bodyOf = (stack: Layer[]) => ({ ...newBody('Continents', 7341), stack });
 const PX = 100; // a sample so coarse that every noise octave, and the grain, fades to nothing
 const flat = (v: number, over: Partial<Layer> = {}) => makeLayer({ type: 'solid', blend: 'replace', op: 1, offset: v * 2 - 2, ...over });
 
-describe('layers from before the wider toolkit', () => {
-  it('give exactly the heights they gave (generator terrain-1)', () => {
-    // golden-terrain-1.json was written by the code as it stood before distorters, new blends and the rest.
+describe('the generator version', () => {
+  it('gives exactly the heights recorded for it, on any machine', () => {
+    // golden-terrain-2.json holds heights of every preset as generator terrain-2 makes them. They come from the CPU
+    // alone, so they do not depend on the graphics card. A change that moves them needs a new GENERATOR_VERSION and
+    // a new golden file under that name.
+    expect(golden.generator).toBe(GENERATOR_VERSION);
+    expect(Object.keys(golden.heights)).toEqual(PRESET_NAMES);
     for (const [name, heights] of Object.entries(golden.heights)) {
       const P = packStack(newBody(name, 7341));
       heights.forEach((h, t) => expect(rawHeight(P, ...goldenPoint(t), 0.01)).toBe(h));
     }
   });
+});
+
+describe('fixes that came with generator terrain-2', () => {
+  const landShare = (body: ReturnType<typeof newBody>) => buildTerrain(body).stats.landFraction;
+  const one = (over: Partial<Layer>, cells = 10000) =>
+    ({ ...newBody('Continents', 7341), sea: 0.51, cells, stack: [makeLayer({ op: 1, warp: 0, ...over })] });
+  it('finds land at a large feature size on a small mesh, as the map does', () => {
+    // Feature size 15 on 10,000 cells used to fade every octave away and leave 0% land.
+    const coarse = landShare(one({ type: 'fbm', scale: 15 }, 10000));
+    const fine = landShare(one({ type: 'fbm', scale: 15 }, 80000));
+    expect(coarse).toBeGreaterThan(0.35);
+    expect(coarse).toBeLessThan(0.6);
+    expect(Math.abs(coarse - fine)).toBeLessThan(0.05);
+  });
+  it('gives every fractal pattern a picture at thumbnail size', () => {
+    // A thumbnail is 64 samples round the world. The pattern must still vary there, not sit at mid grey.
+    for (const type of ['fbm', 'ridged', 'billow', 'turbulence'] as const) {
+      const P = packStack(one({ type, scale: 9 }));
+      let lo = 1, hi = -1;
+      for (let t = 0; t < 200; t++) {
+        const v = layerValue(P, 0, ...goldenPoint(t), (2 * Math.PI) / 64);
+        lo = Math.min(lo, v);
+        hi = Math.max(hi, v);
+      }
+      expect(hi - lo).toBeGreaterThan(0.3);
+    }
+  });
+  it('makes a planet with no layers, or none switched on, a smooth ball under the sea', () => {
+    const none = { ...newBody('Continents', 7341), stack: [] as Layer[] };
+    const muted = { ...newBody('Continents', 7341), stack: newBody('Continents', 7341).stack.map((l) => ({ ...l, mute: true })) };
+    const colourOnly = { ...newBody('Continents', 7341), stack: [makeLayer({ role: 'colour' }), makeLayer({ role: 'distort', op: 0.5 })] };
+    for (const body of [none, muted, colourOnly]) {
+      const P = packStack(body);
+      // Fine samples, where the grain is at its strongest.
+      for (let t = 0; t < 50; t++) expect(rawHeight(P, ...goldenPoint(t), 0.0005)).toBe(0.5);
+      expect(landShare({ ...body, cells: 3000 })).toBe(0);
+    }
+  });
+  it('adds the fine grain only where a layer has shaped the land', () => {
+    const P = packStack(bodyOf([makeLayer({ type: 'solid', op: 0.5, mask: 'north' })]));
+    expect(rawHeight(P, ...pt(10, -60), 0.0005)).toBe(0.5); // masked out: untouched
+    const h = rawHeight(P, ...pt(10, 60), 0.0005);
+    expect(h).not.toBe(0.75);
+    expect(h).toBeCloseTo(0.75, 1);
+  });
+  it('shows a soloed inland layer everywhere, since there is no land under it to be inland of', () => {
+    const body = newBody('Continents', 7341);
+    expect(body.stack[1].mask).toBe('inland');
+    const solo = { ...body, cells: 5000, stack: body.stack.map((l, i) => ({ ...l, solo: i === 1 })) };
+    const P = packStack(solo);
+    expect(P.c[4 + 1]).toBe(0); // packed as no mask
+    expect(maskValue(P, 1, ...pt(0, 0), 0.5, 0.01)).toBe(1);
+    expect(landShare(solo)).toBeGreaterThan(0.2);
+    // Not soloed, it is still an inland mask.
+    expect(packStack(body).c[4 + 1]).toBe(MASKS.indexOf('inland'));
+  });
+  it('centres billow and turbulence: a single layer gives about as much land as FBM', () => {
+    for (const type of ['fbm', 'billow', 'turbulence'] as const) {
+      const share = landShare(one({ type, scale: 3 }, 20000));
+      expect(share).toBeGreaterThan(0.38);
+      expect(share).toBeLessThan(0.52);
+    }
+  });
+  it('keeps elevation finite when the sea level is 1', () => {
+    const P = packStack({ ...newBody('Continents', 7341), sea: 1, curve: 4 });
+    for (const h of [0, 0.5, 0.999, 1, 1.0001, 1.5, 3]) {
+      const e = elevation(P, h);
+      expect(Number.isFinite(e)).toBe(true);
+      expect(e).toBeGreaterThanOrEqual(-1);
+      expect(e).toBeLessThanOrEqual(1);
+    }
+    expect(elevation(P, 1)).toBe(0);
+    // An ordinary sea level is untouched by the guard.
+    const Q = packStack({ ...newBody('Continents', 7341), sea: 0.5, curve: 1 });
+    expect(elevation(Q, 0.75)).toBeCloseTo(0.5, 12);
+  });
+});
+
+describe('layers from before the wider toolkit', () => {
   it('pack to the same numbers from an old file', () => {
     const P = packStack(currentBody(parseWorld(golden.file)));
     // The lists are longer now (more layers fit), but the old layers sit in the same places with the same values.

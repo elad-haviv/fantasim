@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  APP_VERSION, FORMAT_VERSION, GENERATOR_VERSION, MAX_IMAGES, MAX_LAYERS, PRESETS, PackedImage, PackedPicture, WorldFileError,
+  APP_VERSION, FORMAT_VERSION, GENERATOR_VERSION, MASKS, MAX_IMAGES, MAX_LAYERS, PRESETS, PackedImage, PackedPicture, WorldFileError,
   greyFromUrl, greyToUrl, insertLayer, makeLayer, moveLayer, removeLayer, addMoon, addPlane, addPlanet, addPortal, addSystem,
   canDelete, canMove, climateInputs, currentBody, deleteNode, duplicateNode, fileNameFor, findBody, hash3, hashString,
   keyed, listBodies, moveNode, newBody, newWorld, packStack, parseWorld, renameNode, rerollSeed, selectBody,
@@ -483,6 +483,21 @@ describe('layer toolkit in the world file', () => {
     const last = (MAX_IMAGES + 2) * 4;
     expect(P.c[last + 1]).toBe(0);
     expect(P.d[last + 2] & 1).toBe(0);
+  });
+  it('packs a soloed inland mask as no mask, so the layer shows on its own', () => {
+    const body = newBody('Continents', 5);
+    body.stack = [makeLayer({}), makeLayer({ mask: 'inland', maskInv: true }), makeLayer({ mask: 'north' })];
+    const inland = MASKS.indexOf('inland');
+    expect(packStack(body).c[4 + 1]).toBe(inland);
+    body.stack[1].solo = true;
+    body.stack[2].solo = true;
+    const P = packStack(body);
+    expect(P.c[4 + 1]).toBe(0);
+    expect(P.d[4 + 2] & 1).toBe(0); // and it is not turned inside out either
+    expect(P.c[8 + 1]).toBe(MASKS.indexOf('north')); // masks that do not read the height stay
+    // Another layer's solo does not change an inland layer that is merely switched off by it.
+    body.stack[1].solo = false;
+    expect(packStack(body).c[4 + 1]).toBe(inland);
   });
   it('switches colour layers off while a layer is soloed', () => {
     const body = newBody('Continents', 5);
