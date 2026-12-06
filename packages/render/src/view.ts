@@ -132,7 +132,26 @@ export function projectXYZ(F: Frame, x: number, y: number, z: number): [number, 
     return [F.cx + a * r * F.k, F.cy - b * r * F.k];
   }
   // The rest work from longitude and latitude in the view's own frame.
-  const lon = Math.atan2(a, c), lat = Math.asin(clamp(b, -1, 1));
+  return projectLocal(F, Math.atan2(a, c), Math.asin(clamp(b, -1, 1)));
+}
+
+/**
+ * A sphere point (unit vector) as longitude and latitude in the view's own frame, in radians: the view centre is
+ * 0, 0 and the left and right edges of a flat or oval map are at longitude -pi and pi.
+ */
+export function toLocal(F: Frame, x: number, y: number, z: number): [number, number] {
+  const a = x * F.e[0] + y * F.e[1];
+  const b = x * F.n[0] + y * F.n[1] + z * F.n[2];
+  const c = x * F.f[0] + y * F.f[1] + z * F.f[2];
+  return [Math.atan2(a, c), Math.asin(clamp(b, -1, 1))];
+}
+
+/**
+ * Longitude and latitude in the view's own frame to screen pixels, for the maps with a left and a right edge (flat,
+ * Mollweide and Equal Earth). The longitude may run past -pi or pi: the point then lands beside the map, which lets a
+ * shape that crosses the edge be drawn unbroken, once on each side, and clipped to the map.
+ */
+export function projectLocal(F: Frame, lon: number, lat: number): [number, number] {
   let mx = lon, my = lat;
   if (F.proj === 'mollweide') {
     const t = mollweideTheta(lat);

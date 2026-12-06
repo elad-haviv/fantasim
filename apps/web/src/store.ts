@@ -46,9 +46,10 @@ export function useWorld(initial: WorldFile) {
   const [h, dispatch] = useReducer(reduce, { past: [], present: initial, future: [] });
   const last = useRef({ tag: '', at: 0 });
 
-  const setWorld = useCallback((world: WorldFile, tag = '') => {
+  const setWorld = useCallback((world: WorldFile, tag = '', held = false) => {
     const now = Date.now();
-    const merge = tag !== '' && tag === last.current.tag && now - last.current.at < 900;
+    // `held` is for a drag with the pointer down: its tag is its own, so it stays one step however slowly it goes.
+    const merge = tag !== '' && tag === last.current.tag && (held || now - last.current.at < 900);
     last.current = { tag, at: now };
     dispatch({ kind: 'set', world, merge });
   }, []);

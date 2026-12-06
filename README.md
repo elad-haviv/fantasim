@@ -21,10 +21,10 @@ Node 20 or newer. The app needs a browser with WebGL2.
 
 | Package | What it does |
 | --- | --- |
-| `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), the universe tree, the sky and calendar, presets. |
+| `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), the universe tree, the sky and calendar, your marks on the map, presets. |
 | `packages/terrain` | The noise stack on the CPU, the spherical cell mesh, climate, biomes, rivers. Runs in Node and in a worker. |
 | `packages/render` | The WebGL2 map shader and renderer, and the projection maths. |
-| `apps/web` | The React app: map, universe browser, breadcrumbs, planet settings, the layer stack, overlays, save and load. |
+| `apps/web` | The React app: map, map tools and map layers, universe browser, breadcrumbs, planet settings, the layer stack, overlays, save and load. |
 
 ## How a planet is made
 
@@ -86,10 +86,29 @@ joined to other bodies by named portals, which are stored with the world but not
 World files are format version 1. Version 0 files (a flat list of planets) still open: their planets become one star
 system.
 
+## Your own marks
+
+Every body's map can carry your own markers (a point with one of fourteen icons and a colour), paths (lines such as a
+road or a frontier), zones (areas such as a haunted forest) and text labels. The strip at the left edge of the map
+holds the tools: Select, Marker, Path, Zone and Label (V, M, P, Z, L). Click to place; for a path or zone click point
+after point and finish with a double-click or Enter. With Select, click a mark to change it in the card that opens,
+drag a marker, a label or one point of a shape to move it, and press Delete to remove it. Dragging anywhere else still
+moves the map.
+
+Marks belong to groups, listed under "Map layers" in the left panel: each group can be hidden, renamed and deleted
+(its marks move to the first group), and clicking a mark in the list selects it and turns the map to it.
+
+Marks are inputs like everything else: they are stored per body in the world file (`Body.annotations`, positions in
+degrees) and every change is one step in the undo history. The model and its pure helpers are in
+`packages/core/src/annotations.ts`; each mark also has optional `entryId`, `from` and `to` fields for linking to
+encyclopaedia entries and dating, which later milestones will use. Lines and zone edges follow great circles and are
+drawn on the 2D canvas over the map in every projection (`apps/web/src/marks/draw.ts`).
+
 ## Not in this milestone
 
-Star-system and galaxy maps, flat and disc worlds for planes, the sky seen from the ground, paint layers, gradients
-along a drawn path, lakes, history, the encyclopaedia and settlements all come later. See the design document for the plan.
+Star-system and galaxy maps, flat and disc worlds for planes, curved and angled labels, marks linked to entries or
+shown only in some years, the sky seen from the ground, paint layers, gradients along a drawn path, lakes, history,
+the encyclopaedia and settlements all come later. See the design document for the plan.
 
 ## Deploying
 

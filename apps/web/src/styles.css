@@ -164,7 +164,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .panel-toggle { font-size: 14.5px; }
 .toolbar .shape { font-size: 14.5px; padding-left: 8px; cursor: pointer; }
 
-.legend { position: absolute; left: 12px; bottom: 12px; width: 232px; max-height: calc(100% - 90px); overflow: auto; background: rgba(255, 253, 247, 0.95); border: 1px solid var(--line-2); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
+.legend { position: absolute; left: 84px; bottom: 12px; width: 232px; max-height: calc(100% - 90px); overflow: auto; background: rgba(255, 253, 247, 0.95); border: 1px solid var(--line-2); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
 .legend h3 { font-size: 16px; margin-bottom: 6px; }
 .legend ul { list-style: none; margin: 0; padding: 0; }
 .legend li { display: grid; grid-template-columns: 16px 1fr auto; gap: 8px; align-items: center; min-height: 22px; }
@@ -202,10 +202,75 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .sheet dd { margin: 0; }
 .sheet .quiet { font-size: 13.5px; }
 
+/* The left panel's two tabs: the body's settings and the map layers. */
+.side { display: flex; flex-direction: column; flex: none; min-height: 0; background: var(--paper-2); border-right: 1px solid var(--line); }
+.side > .panel { border-right: 0; flex: 1; }
+.side-tabs { padding: 10px 14px 8px; border-bottom: 1px solid var(--line); }
+.side-tabs .seg { display: flex; }
+.side-tabs .seg button { flex: 1; }
+
+/* Map tools: one strip at the left edge of the map. */
+.tools { position: absolute; left: 12px; top: 50%; transform: translateY(-50%); display: flex; flex-direction: column; background: var(--card); border: 1px solid var(--line-2); border-radius: 8px; overflow: hidden; box-shadow: 0 2px 10px rgba(60, 40, 10, 0.14); }
+.tools button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; width: 60px; min-height: 50px; padding: 4px 0 3px; border: 0; border-radius: 0; border-bottom: 1px solid var(--line); background: transparent; font-size: 12.5px; line-height: 1.2; }
+.tools button:last-child { border-bottom: 0; }
+.tools button.on, .tools button.on:hover:not(:disabled) { background: var(--ink); color: #fff8ea; font-weight: 600; }
+.tools button:focus-visible { outline-offset: -3px; }
+.tool-hint { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 200px); padding: 6px 8px 6px 12px; background: var(--card); border: 1px solid var(--line-2); border-radius: 8px; font-size: 14.5px; box-shadow: 0 4px 16px rgba(60, 40, 10, 0.2); }
+.tool-hint svg { flex: none; }
+.tool-hint button { min-height: 32px; font-size: 14px; padding: 0 10px; flex: none; }
+
+/* The selected mark's settings. */
+.mark-card { position: absolute; right: 12px; top: 108px; width: 318px; background: var(--card); border: 1px solid var(--line-2); border-radius: 10px; padding: 8px 12px 10px; box-shadow: 0 6px 24px rgba(60, 40, 10, 0.2); }
+.mark-card > header { display: flex; align-items: center; gap: 8px; margin-bottom: 4px; }
+.mark-card h3 { font-size: 18px; flex: 1; }
+.mark-card > header button { min-height: 32px; font-size: 14px; padding: 0 10px; }
+.mark-card .row { grid-template-columns: 62px 1fr auto; }
+.mark-card .row > label, .row-label { font-size: 14.5px; color: var(--grey); }
+.mark-card .row > .seg { grid-column: 2 / -1; justify-self: start; }
+.mark-card .row > .seg button { min-height: 32px; }
+.mark-card textarea { grid-column: 2 / -1; width: 100%; min-width: 0; font: inherit; color: inherit; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); padding: 5px 10px; resize: vertical; min-height: 58px; }
+.mark-card .note-row, .mark-card .icons-row { align-items: start; }
+.mark-card .note-row > label, .mark-card .icons-row > .row-label { padding-top: 7px; }
+.mark-card .help { margin: 6px 0 0; font-size: 13.5px; }
+.icon-grid { grid-column: 2 / -1; display: grid; grid-template-columns: repeat(7, 32px); gap: 2px; padding: 3px 0; }
+.icon-grid button { width: 32px; min-height: 32px; padding: 0; display: grid; place-items: center; border-color: transparent; background: transparent; color: var(--grey); }
+.icon-grid button:hover:not(:disabled) { border-color: var(--line-2); }
+.icon-grid button.on { border-color: var(--ink); background: #fff; box-shadow: inset 0 0 0 1px var(--ink); }
+.swatches { display: flex; flex-wrap: wrap; gap: 3px; grid-column: 2 / -1; }
+.swatch { width: 32px; min-height: 32px; height: 32px; padding: 0; display: grid; place-items: center; border-radius: 50%; border: 2px solid transparent; background: transparent; cursor: pointer; }
+.swatch i { display: block; width: 20px; height: 20px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.35); }
+.swatch.on { border-color: var(--ink); }
+.swatch.custom { overflow: hidden; position: relative; background: conic-gradient(#c0392b, #d4a017, #2f8f4a, #1b6e9c, #6a3d8a, #c0392b); border: 2px solid var(--card); box-shadow: 0 0 0 1px var(--line-2); width: 26px; min-height: 26px; height: 26px; margin: 3px; }
+.swatch.custom.on { box-shadow: 0 0 0 2px var(--ink); }
+.swatch.custom input { position: absolute; inset: -8px; width: 60px; height: 60px; opacity: 0; cursor: pointer; }
+.swatch-name { grid-column: 2 / -1; font-size: 12.5px; color: var(--grey); margin-top: -4px; }
+.colours { align-items: start; row-gap: 0; padding-bottom: 4px; }
+.colours > .row-label { padding-top: 7px; }
+.mark-actions { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; padding-top: 8px; }
+.mark-actions button { min-height: 32px; font-size: 14px; padding: 0 10px; }
+
+/* Map layers: the groups of marks and what is in each. */
+.group { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 8px; margin-bottom: 8px; }
+.group.active { border-color: var(--line-2); box-shadow: 0 1px 6px rgba(60, 40, 10, 0.1); }
+.group-head { display: flex; align-items: center; gap: 8px; min-height: 40px; }
+.group-show { display: grid; place-items: center; width: 32px; height: 32px; flex: none; cursor: pointer; }
+.group .name { min-height: 22px; }
+.group.hidden .name, .group.hidden .mark-list { opacity: 0.55; }
+.group-btn { min-height: 32px; padding: 0 8px; font-size: 13.5px; flex: none; }
+.group-empty { color: var(--grey); font-size: 13.5px; padding: 2px 4px 4px 40px; }
+.mark-list { list-style: none; margin: 4px 0 0; padding: 4px 0 0; border-top: 1px solid var(--line); }
+.mark-list .node { min-height: 32px; font-size: 15px; }
+.mark-list .node-name { font-weight: 500; }
+.mark-list .glyph { display: grid; place-items: center; }
+.empty b { color: var(--ink); }
+
 @media (max-width: 1100px) {
   .panel { width: 320px; }
+  .mark-card { width: 296px; }
   .row { grid-template-columns: 92px 1fr auto; }
   .crumbs li.here { max-width: 180px; }
   .topbar { gap: 8px; }
 }
+/* The card fits the smallest supported screen whole; only a shorter window makes it scroll. */
+@media (max-height: 740px) { .mark-card { max-height: calc(100% - 120px); overflow-y: auto; } }
 @media (prefers-reduced-motion: reduce) { .busy::before { animation: none; } }

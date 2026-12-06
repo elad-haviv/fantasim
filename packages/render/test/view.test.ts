@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  makeFrame, nextProjection, panView, project, unproject, zoomView, MAX_ZOOM, PROJECTIONS, type View,
+  makeFrame, nextProjection, panView, project, projectLocal, projectXYZ, toLocal, unproject, zoomView, MAX_ZOOM, PROJECTIONS, type View,
 } from '../src/view';
 
 const views: View[] = [
@@ -111,5 +111,34 @@ describe('projections', () => {
     expect(Math.abs(p.lat)).toBeLessThanOrEqual(Math.PI / 2);
     expect(Math.abs(p.lon)).toBeLessThanOrEqual(Math.PI);
     expect(zoomView(views[0], 1e9).zoom).toBe(MAX_ZOOM);
+  });
+});
+
+describe('the view\u2019s own longitude and latitude', () => {
+  it('projectLocal of toLocal is projectXYZ on the maps with edges', () => {
+    for (const v of views) {
+      if (v.proj === 'globe' || v.proj === 'azimuthal') continue;
+      const F = makeFrame(v, 1200, 800);
+      for (let i = 0; i < 200; i++) {
+        const lon = ((i * 0.37) % 1) * 2 * Math.PI - Math.PI, lat = (((i * 0.61) % 1) - 0.5) * 3;
+        const p: [number, number, number] = [Math.cos(lat) * Math.cos(lon), Math.cos(lat) * Math.sin(lon), Math.sin(lat)];
+        const local = toLocal(F, ...p);
+        const a = projectXYZ(F, ...p)!, b = projectLocal(F, local[0], local[1]);
+        expect(b[0]).toBeCloseTo(a[0], 9);
+        expect(b[1]).toBeCloseTo(a[1], 9);
+      }
+    }
+  });
+  it('puts the view centre at 0, 0 and a full turn one map width away', () => {
+    for (const proj of ['flat', 'mollweide', 'equalearth'] as const) {
+      const v: View = { lon: 0.7, lat: -0.4, zoom: 2, proj };
+      const F = makeFrame(v, 1000, 700);
+      const c = toLocal(F, Math.cos(v.lat) * Math.cos(v.lon), Math.cos(v.lat) * Math.sin(v.lon), Math.sin(v.lat));
+      expect(c[0]).toBeCloseTo(0, 9);
+      expect(c[1]).toBeCloseTo(0, 9);
+      const left = projectLocal(F, -Math.PI, 0.3), right = projectLocal(F, Math.PI, 0.3), beyond = projectLocal(F, 3 * Math.PI, 0.3);
+      expect(beyond[0] - right[0]).toBeCloseTo(right[0] - left[0], 6);
+      expect(beyond[1]).toBeCloseTo(right[1], 9);
+    }
   });
 });
