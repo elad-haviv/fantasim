@@ -74,8 +74,16 @@ must be changed together. `packages/terrain/test/golden-terrain-2.json` holds he
 ## How history is simulated
 
 `packages/sim` turns a built planet and a handful of settings into a history you can scrub: a chronicle of dated
-events, and the state of the world in any year. It is the engine only. It has no screen of its own yet; the app's time
-bar, overlays and chronicle are built on it.
+events, and the state of the world in any year. It is the engine only; the app's time bar, overlays and chronicle are
+built on it.
+
+**In the app.** History runs when you ask for it (Run history, in the time bar or the Planet panel), in a worker of its
+own (`apps/web/src/history/`). The time bar along the bottom scrubs, plays and steps through the years run so far, and
+the map follows: settlements, capitals, landmarks and routes in ink, and overlays for states, cultures, faiths,
+population, wild life and resources. The overlays are painted by the map shader from two textures: which cell lies
+under each texel of the map (built once with the terrain), and one colour for each cell for the year on show, which is
+all that is sent again as the year changes. Only the settings are saved; a changed land or changed settings mark the
+history as out of date until it is run again.
 
 **Inputs.** The settings live in the world file, per body, as `Body.sim` (read with `simOf`, cleaned by `cleanSim` in
 `packages/core/src/simulation.ts`): the history's own seed, the start year, how far to run, how many starting peoples

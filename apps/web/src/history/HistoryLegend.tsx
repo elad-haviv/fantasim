@@ -11,7 +11,7 @@ const ENDS: Record<Exclude<HistoryOverlay, 'states' | 'cultures' | 'faiths'>, [s
   ore: ['Little', 'Rich seams', 'Metal and stone in the hills. It does not change over the years.'],
   fish: ['Thin waters', 'Rich waters', 'Fishing in the seas and along the shore. It does not change over the years.'],
 };
-const MAX_ROWS = 14;
+const MAX_ROWS = 8;
 
 /** The legend of a history overlay: who is who by colour, or what the colours of a measure mean. */
 export function HistoryLegend({ overlay }: { overlay: HistoryOverlay }) {
@@ -38,7 +38,7 @@ export function HistoryLegend({ overlay }: { overlay: HistoryOverlay }) {
     return (
       <div className="legend legend-wide" aria-label={info.title}>
         <h3>
-          {info.title} <small>in year {H.view.year}</small>
+          {info.title} <small>and their people, year {H.view.year}</small>
         </h3>
         {list.length === 0 ? (
           <p className="legend-wait">{overlay === 'states' ? 'No state has been founded yet.' : overlay === 'faiths' ? 'No faith has a name yet.' : 'No one lives here yet.'}</p>
@@ -50,13 +50,12 @@ export function HistoryLegend({ overlay }: { overlay: HistoryOverlay }) {
                 <button type="button" className={'link' + (H.selected === e.id ? ' on' : '')} onClick={() => H.select(e.id)} title="Its facts and its events so far">
                   {cap(e.name)}
                 </button>
-                <em>{n(e.pop)}</em>
+                <em title="People living there">{n(e.pop)}</em>
               </li>
             ))}
           </ul>
         )}
         {list.length > rows.length && <p>and {list.length - rows.length} smaller ones.</p>}
-        {list.length > 0 && <p>The number is how many people live there.</p>}
       </div>
     );
   }

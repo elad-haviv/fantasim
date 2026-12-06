@@ -28,9 +28,10 @@ export function ticksOf(history: History, max = MAX_TICKS): Tick[] {
     if (kind) out.push({ year: event.year, kind, event });
   }
   if (out.length > max) {
-    const floor = out.map((t) => t.event.importance).sort((a, b) => b - a)[max - 1];
-    let room = max;
-    out = out.filter((t) => t.event.importance >= floor && room-- > 0);
+    // The most important stay. Among equals the choice is scattered over the years, not the first that come.
+    const order = out.map((_, i) => i).sort((a, b) => out[b].event.importance - out[a].event.importance || (Math.imul(a + 1, 0x9e3779b1) >>> 0) - (Math.imul(b + 1, 0x9e3779b1) >>> 0));
+    const keep = new Set(order.slice(0, max));
+    out = out.filter((_, i) => keep.has(i));
   }
   return out;
 }
@@ -229,7 +230,7 @@ export function TimeBar() {
             <div className="scrub-done" style={{ width: `${at(done)}%` }} />
             {to > done && <div className={'scrub-todo' + (running ? ' busy' : '')} style={{ left: `${at(done)}%` }} title="Not run yet" />}
             {ticks.map((t, i) => (
-              <i key={i} className={'tick ' + t.kind} style={{ left: `${at(t.year)}%` }} />
+              <i key={i} className={'scrub-tick ' + t.kind} style={{ left: `${at(t.year)}%` }} />
             ))}
           </div>
           {!disabled && <div className="scrub-thumb" style={{ left: `${at(Math.min(year, done))}%` }} />}

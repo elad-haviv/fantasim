@@ -313,7 +313,8 @@ export function App() {
   prefsNow.current = prefs;
   const H = useHistoryEngine({
     body,
-    planet,
+    // The history belongs to the body. A new seed is new land on the same body: the history is then out of date, not gone.
+    planet: `${world.created}|${body.id}`,
     terrainKey,
     terrain: built && built.key === terrainKey ? built.terrain : null,
     changeBody,

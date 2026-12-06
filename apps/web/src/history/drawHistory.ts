@@ -72,7 +72,7 @@ function prepare(view: YearView): Prepared {
   for (const s of view.settlements) {
     items.push({
       id: s.id, name: cap(s.name), v: lonLatToXYZ(s.lon, s.lat), rank: RANK_INDEX[s.rank], capital: s.capital, landmark: null,
-      weight: Math.log10(s.pop + 1) * 10 + (s.capital ? 22 : 0),
+      weight: Math.log10(s.pop + 1) * 10 + (s.capital ? 14 : 0),
     });
   }
   for (const l of view.landmarks) {
