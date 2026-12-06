@@ -1,8 +1,9 @@
 # Fantasim
 
-A procedural fantasy universe simulator. This is milestone 1a, "a planet worth looking at": a planet generated from a
+A procedural fantasy universe simulator. Milestone 1a, "a planet worth looking at", gave a planet generated from a
 visible stack of noise layers, drawn as a globe or a flat map in a parchment atlas style, with rivers and biomes worked
-out on a spherical cell mesh.
+out on a spherical cell mesh. Milestone 1b adds the universe around it: star systems, planets, moons and mythic planes,
+each with its own map, and a sky and calendar card per body.
 
 ## Run it
 
@@ -20,10 +21,10 @@ Node 20 or newer. The app needs a browser with WebGL2.
 
 | Package | What it does |
 | --- | --- |
-| `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), presets. |
+| `packages/core` | Keyed randomness, the `.fantasim` world file (read, write, versions), the universe tree, the sky and calendar, presets. |
 | `packages/terrain` | The noise stack on the CPU, the spherical cell mesh, climate, biomes, rivers. Runs in Node and in a worker. |
 | `packages/render` | The WebGL2 map shader and renderer, and the projection maths. |
-| `apps/web` | The React app: map, planet settings, noise layers, overlays, save and load. |
+| `apps/web` | The React app: map, universe browser, breadcrumbs, planet settings, noise layers, overlays, save and load. |
 
 ## How a planet is made
 
@@ -43,10 +44,27 @@ preferences of the browser, not part of the world file.
 The GPU works in 32-bit floats and the worker in 64-bit, so the two agree closely but not bit for bit. The cells are the
 truth; the shader is the preview.
 
+## The universe
+
+A world is a simple tree: star systems hold planets, planets hold moons, and mythic planes sit at world level outside
+any system. Every planet, moon and plane is a body with its own seed, noise stack and map. The Universe list (the
+button in the top bar, or U) shows the tree; there you add, duplicate, rename, reorder and delete, and click a body to
+open its map. The breadcrumbs in the top bar say where you are. Star-system and galaxy maps come later, so the levels
+above a body open the list, not a map.
+
+Each body has sky settings: day length, year length, axial tilt and sunlight. The "Sky and calendar" card works out the
+year, the months (counted by the planet's first moon), the seasons and a line about the sky. Tilt and sunlight feed the
+climate: `climateInputs` in `packages/core` turns them into the two numbers the generator already read, so an
+Earth-like sky gives exactly the planet it gave before. A moon shares its planet's year and sunlight. Planes can be
+joined to other bodies by named portals, which are stored with the world but not drawn yet.
+
+World files are format version 1. Version 0 files (a flat list of planets) still open: their planets become one star
+system.
+
 ## Not in this milestone
 
-Image and paint layers, lakes, the sky and calendar card, history, the encyclopaedia
-and settlements all come in later milestones. See the design document for the plan.
+Star-system and galaxy maps, flat and disc worlds for planes, the sky seen from the ground, image and paint layers,
+lakes, history, the encyclopaedia and settlements all come later. See the design document for the plan.
 
 ## Deploying
 

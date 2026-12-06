@@ -7,7 +7,8 @@
 export const APP_VERSION = '0.1.0';
 /** Bump when the same inputs would give a different planet. */
 export const GENERATOR_VERSION = 'terrain-1';
-export const FORMAT_VERSION = 0;
+/** 0: a flat list of planets. 1: star systems, moons, planes and the sky settings. */
+export const FORMAT_VERSION = 1;
 export const FILE_EXTENSION = '.fantasim';
 export const MAX_LAYERS = 8;
 
@@ -70,10 +71,63 @@ export interface Layer {
 
 export const CELL_COUNTS = [10000, 20000, 40000, 80000] as const;
 
+export const BODY_KINDS = ['planet', 'moon', 'plane'] as const;
+export type BodyKind = (typeof BODY_KINDS)[number];
+export const KIND_LABELS: Record<BodyKind, string> = { planet: 'Planet', moon: 'Moon', plane: 'Plane' };
+
+/** What the sky and the calendar are worked out from. */
+export interface Sky {
+  /** Length of a day, in hours. */
+  dayHours: number;
+  /** Length of a year, in this body's own days. A moon shares its planet's year. */
+  yearDays: number;
+  /** Axial tilt, in degrees. It sets `Body.tilt`, which the generator reads. */
+  tiltDeg: number;
+  /** Sunlight reaching the body: 1 is Earth-like, 2 is twice as much. A moon shares its planet's. */
+  sun: number;
+}
+
+export const SKY_DEFAULTS: Sky = { dayHours: 24, yearDays: 365, tiltDeg: 24, sun: 1 };
+export const SKY_LIMITS = {
+  dayHours: [1, 10000],
+  yearDays: [1, 100000],
+  tiltDeg: [0, 90],
+  sun: [0.1, 8],
+  orbitDays: [0.5, 10000],
+} as const;
+/** Tilt in degrees at which the generator's tilt input reaches 1. */
+const TILT_FULL = 60;
+
+/** The generator's tilt input (0 to 1) for an axial tilt in degrees. */
+export function tiltFromDegrees(deg: number): number {
+  return Math.min(1, Math.max(0, deg / TILT_FULL));
+}
+/** The axial tilt in degrees that gives a generator tilt input (0 to 1). */
+export function degreesFromTilt(tilt: number): number {
+  return Math.min(1, Math.max(0, tilt)) * TILT_FULL;
+}
+/**
+ * How much the sunlight warms or cools the whole body, on the generator's
+ * temperature scale. Earth-like sunlight (1) gives exactly 0; each doubling adds 0.25.
+ */
+export function sunWarmth(sun: number): number {
+  if (!(sun > 0)) return -1;
+  return Math.min(1, Math.max(-1, 0.25 * Math.log2(sun)));
+}
+/**
+ * The two climate numbers the generator reads, worked out from the sky settings
+ * and the body's own temperature offset. `packStack` uses this, so the terrain
+ * worker and the shader follow the sky without knowing about it.
+ */
+export function climateInputs(body: Pick<Body, 'temp' | 'tilt' | 'sky'>): { tilt: number; temp: number } {
+  return { tilt: body.tilt, temp: Math.min(1, Math.max(-1, body.temp + sunWarmth(body.sky.sun))) };
+}
+
 export interface Body {
   id: string;
   name: string;
-  kind: 'planet';
+  /** A planet circles a star, a moon circles a planet, a plane is a mythic realm outside any system. */
+  kind: BodyKind;
   seed: number;
   /** Cells in the spherical mesh. */
   cells: number;
@@ -84,10 +138,50 @@ export interface Body {
   /** Climate offsets. */
   temp: number;
   wet: number;
+  /** Generator input, 0 to 1. Always `tiltFromDegrees(sky.tiltDeg)`; change it with `withSky`. */
   tilt: number;
   preset: string;
   stack: Layer[];
+  sky: Sky;
+  /** For a moon: days (of its planet) to circle the planet once. Not used by planets and planes. */
+  orbitDays: number;
+  /** Free text. Planes use it to say what kind of realm they are. */
+  note: string;
+  /** A planet's moons, in order; the first is the main moon the months follow. Empty for moons and planes. */
+  moons: Body[];
 }
+
+export const STAR_KINDS = ['yellow', 'orange', 'red', 'white', 'blue'] as const;
+export type StarKind = (typeof STAR_KINDS)[number];
+export const STAR_LABELS: Record<StarKind, string> = {
+  yellow: 'Yellow', orange: 'Orange', red: 'Red', white: 'White', blue: 'Blue',
+};
+
+export interface Star {
+  name: string;
+  /** The colour of its light. It shows in the sky description; it does not change the climate. */
+  kind: StarKind;
+}
+
+export interface StarSystem {
+  id: string;
+  name: string;
+  star: Star;
+  /** Planets, in order. Each planet holds its own moons. */
+  bodies: Body[];
+}
+
+/** A named path or portal from a plane to another body. Data only for now. */
+export interface Portal {
+  id: string;
+  name: string;
+  /** Id of the plane it belongs to. */
+  plane: string;
+  /** Id of the body it leads to. */
+  to: string;
+}
+
+export const LIMITS = { systems: 64, planets: 64, moons: 16, planes: 32, portals: 128 } as const;
 
 export interface WorldFile {
   format: 'fantasim';
@@ -99,8 +193,12 @@ export interface WorldFile {
   name: string;
   created: string;
   modified: string;
-  current: number;
-  bodies: Body[];
+  /** Id of the body whose map is open. */
+  current: string;
+  systems: StarSystem[];
+  /** Mythic planes. They sit at world level, outside any star system. */
+  planes: Body[];
+  portals: Portal[];
 }
 
 export const LAYER_DEFAULTS: Layer = {
@@ -157,22 +255,74 @@ function cleanLayer(raw: unknown): Layer {
   };
 }
 
-function cleanBody(raw: unknown, i: number): Body {
+function cleanSky(raw: unknown, tilt: unknown): Sky {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const d = SKY_DEFAULTS;
+  const L = SKY_LIMITS;
+  // A version 0 body has no sky, only the generator's tilt: keep the planet it had.
+  const tiltDef = typeof tilt === 'number' && Number.isFinite(tilt) ? degreesFromTilt(tilt) : d.tiltDeg;
+  return {
+    dayHours: num(r.dayHours, d.dayHours, L.dayHours[0], L.dayHours[1]),
+    yearDays: num(r.yearDays, d.yearDays, L.yearDays[0], L.yearDays[1]),
+    tiltDeg: num(r.tiltDeg, tiltDef, L.tiltDeg[0], L.tiltDeg[1]),
+    sun: num(r.sun, d.sun, L.sun[0], L.sun[1]),
+  };
+}
+
+/** Hands out ids that are unique in one file, repairing missing and repeated ones. */
+class Ids {
+  private seen = new Set<string>();
+  take(raw: unknown, prefix: string): string {
+    let id = typeof raw === 'string' && raw.length ? raw.slice(0, 80) : '';
+    for (let n = this.seen.size + 1; !id || this.seen.has(id); n++) id = `${prefix}-${n}`;
+    this.seen.add(id);
+    return id;
+  }
+}
+
+function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, parent?: Body): Body {
   const r = (raw ?? {}) as Record<string, unknown>;
   const stack = Array.isArray(r.stack) ? r.stack.slice(0, MAX_LAYERS).map(cleanLayer) : [];
-  return {
-    id: str(r.id, `body-${i + 1}`),
-    name: str(r.name, `Planet ${i + 1}`),
-    kind: 'planet',
+  const sky = cleanSky(r.sky, r.tilt);
+  if (parent) {
+    sky.yearDays = parent.sky.yearDays;
+    sky.sun = parent.sky.sun;
+  }
+  // The stored tilt is kept when it agrees with the sky, so a migrated file gives the very same planet.
+  const derived = tiltFromDegrees(sky.tiltDeg);
+  const stored = num(r.tilt, derived, 0, 1);
+  const body: Body = {
+    id: ids.take(r.id, 'body'),
+    name: str(r.name, `${KIND_LABELS[kind]} ${i + 1}`),
+    kind,
     seed: Math.round(num(r.seed, 1, 0, 99999)),
     cells: Math.round(num(r.cells, 40000, 2000, 100000)),
     sea: num(r.sea, 0.5, 0, 1),
     curve: num(r.curve, 1.3, 0.3, 4),
     temp: num(r.temp, 0, -1, 1),
     wet: num(r.wet, 0, -1, 1),
-    tilt: num(r.tilt, 0.4, 0, 1),
+    tilt: Math.abs(stored - derived) < 1e-6 ? stored : derived,
     preset: str(r.preset, 'Custom'),
     stack,
+    sky,
+    orbitDays: num(r.orbitDays, 28, SKY_LIMITS.orbitDays[0], SKY_LIMITS.orbitDays[1]),
+    note: typeof r.note === 'string' ? r.note.slice(0, 2000) : '',
+    moons: [],
+  };
+  if (kind === 'planet' && Array.isArray(r.moons)) {
+    body.moons = r.moons.slice(0, LIMITS.moons).map((m, k) => cleanBody(m, k, 'moon', ids, body));
+  }
+  return body;
+}
+
+function cleanSystem(raw: unknown, i: number, ids: Ids): StarSystem {
+  const r = (raw ?? {}) as Record<string, unknown>;
+  const star = (r.star ?? {}) as Record<string, unknown>;
+  return {
+    id: ids.take(r.id, 'system'),
+    name: str(r.name, `System ${i + 1}`),
+    star: { name: str(star.name, 'Sun'), kind: pick(star.kind, STAR_KINDS, 'yellow') },
+    bodies: Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, k) => cleanBody(b, k, 'planet', ids)) : [],
   };
 }
 
@@ -209,8 +359,33 @@ export function parseWorld(text: string): WorldFile {
       `This world was saved by a newer Fantasim (file format ${String(r.formatVersion)}). Update the app to open it.`,
     );
   }
-  const bodies = Array.isArray(r.bodies) ? r.bodies.map(cleanBody) : [];
-  if (!bodies.length) throw new WorldFileError('This world file has no planets in it.');
+  const ids = new Ids();
+  let systems: StarSystem[];
+  let planes: Body[] = [];
+  let currentRaw: unknown = r.current;
+  if (r.formatVersion < 1) {
+    // Version 0 was a flat list of planets: they become the planets of one star system.
+    const bodies = Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, i) => cleanBody(b, i, 'planet', ids)) : [];
+    systems = bodies.length
+      ? [{ id: ids.take('system-1', 'system'), name: `${bodies[0].name} system`, star: { name: 'Sun', kind: 'yellow' }, bodies }]
+      : [];
+    currentRaw = bodies[Math.round(num(r.current, 0, 0, Math.max(0, bodies.length - 1)))]?.id;
+  } else {
+    systems = Array.isArray(r.systems) ? r.systems.slice(0, LIMITS.systems).map((s, i) => cleanSystem(s, i, ids)) : [];
+    planes = Array.isArray(r.planes) ? r.planes.slice(0, LIMITS.planes).map((b, i) => cleanBody(b, i, 'plane', ids)) : [];
+  }
+  const all = [...systems.flatMap((s) => s.bodies.flatMap((p) => [p, ...p.moons])), ...planes];
+  if (!all.length) throw new WorldFileError('This world file has no planets in it.');
+  const known = new Set(all.map((b) => b.id));
+  const isPlane = new Set(planes.map((b) => b.id));
+  const portals: Portal[] = [];
+  for (const raw of Array.isArray(r.portals) ? r.portals.slice(0, LIMITS.portals) : []) {
+    const p = (raw ?? {}) as Record<string, unknown>;
+    // A portal whose ends are gone is dropped rather than left pointing at nothing.
+    if (typeof p.plane !== 'string' || typeof p.to !== 'string') continue;
+    if (!isPlane.has(p.plane) || !known.has(p.to) || p.plane === p.to) continue;
+    portals.push({ id: ids.take(p.id, 'portal'), name: str(p.name, 'Portal'), plane: p.plane, to: p.to });
+  }
   const nowIso = new Date().toISOString();
   return {
     format: 'fantasim',
@@ -220,8 +395,10 @@ export function parseWorld(text: string): WorldFile {
     name: str(r.name, 'Untitled world'),
     created: str(r.created, nowIso),
     modified: str(r.modified, nowIso),
-    current: Math.round(num(r.current, 0, 0, bodies.length - 1)),
-    bodies,
+    current: typeof currentRaw === 'string' && known.has(currentRaw) ? currentRaw : all[0].id,
+    systems,
+    planes,
+    portals,
   };
 }
 
@@ -267,6 +444,7 @@ export function packStack(body: Body): PackedStack {
     b.set([l.oct, l.gain, l.lac, l.warp], i * 4);
     c.set([l.seed, MASKS.indexOf(l.mask), l.contrast, l.offset], i * 4);
   });
+  const climate = climateInputs(body);
   return {
     n: st.length,
     a,
@@ -275,8 +453,8 @@ export function packStack(body: Body): PackedStack {
     seed: body.seed % 100000,
     sea: body.sea,
     curve: body.curve,
-    temp: body.temp,
+    temp: climate.temp,
     wet: body.wet,
-    tilt: body.tilt,
+    tilt: climate.tilt,
   };
 }

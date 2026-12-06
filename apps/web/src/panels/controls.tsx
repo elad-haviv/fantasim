@@ -1,4 +1,4 @@
-import { useId, type ReactNode } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 
 export function Slider(props: {
   label: string;
@@ -25,6 +25,50 @@ export function Slider(props: {
         onChange={(e) => props.onChange(Number(e.target.value))}
       />
       <output htmlFor={id}>{text}</output>
+    </div>
+  );
+}
+
+/** A number you type, with its unit. Half-typed text is left alone; only a real number is passed on, clamped. */
+export function NumberField(props: {
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step?: number;
+  unit: string;
+  hint?: string;
+  onChange: (v: number) => void;
+}) {
+  const id = useId();
+  const [text, setText] = useState(String(props.value));
+  const [editing, setEditing] = useState(false);
+  useEffect(() => {
+    if (!editing) setText(String(props.value));
+  }, [props.value, editing]);
+  return (
+    <div className="row" title={props.hint}>
+      <label htmlFor={id}>{props.label}</label>
+      <input
+        id={id}
+        type="number"
+        min={props.min}
+        max={props.max}
+        step={props.step ?? 1}
+        value={text}
+        onFocus={() => setEditing(true)}
+        onBlur={() => setEditing(false)}
+        onChange={(e) => {
+          setText(e.target.value);
+          const v = Number(e.target.value);
+          if (e.target.value.trim() !== '' && Number.isFinite(v)) props.onChange(Math.min(props.max, Math.max(props.min, v)));
+        }}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' || e.key === 'Enter') e.currentTarget.blur();
+          e.stopPropagation();
+        }}
+      />
+      <output htmlFor={id}>{props.unit}</output>
     </div>
   );
 }

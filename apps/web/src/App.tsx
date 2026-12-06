@@ -1,16 +1,17 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APP_VERSION, GENERATOR_VERSION, WorldFileError, generatorChanged, newWorld, packStack, parseWorld, rerollSeed,
-  type Body, type WorldFile,
+  APP_VERSION, GENERATOR_VERSION, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
+  packStack, parseWorld, rerollSeed, selectBody, skyFacts, withBody, type Body,
 } from '@fantasim/core';
 import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
 import { PROJECTIONS, nextProjection, zoomView } from '@fantasim/render';
 import { BIOMES, type Terrain } from '@fantasim/terrain';
 import { MapView, type HoverInfo } from './MapView';
 import { PlanetPanel } from './panels/PlanetPanel';
+import { Crumbs, PLANES_NODE, UniverseBrowser, WORLD_NODE } from './panels/Universe';
 import { Segmented } from './panels/controls';
 import { autosave, downloadWorld, loadAutosave, loadPrefs, savePrefs } from './storage';
-import { currentBody, useWorld, withBody } from './store';
+import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
 
 interface Prefs {
@@ -62,6 +63,7 @@ const KEYS: [string, string][] = [
   ['O', 'Next overlay'],
   ['R', 'Reroll the planet'],
   ['[', 'Hide or show the settings'],
+  ['U', 'Open or close the Universe list'],
   ['Ctrl Z', 'Undo'],
   ['Ctrl Shift Z', 'Redo'],
   ['Ctrl S', 'Save the world as a file'],
@@ -116,7 +118,7 @@ function Legend({ overlay, terrain }: { overlay: Overlay; terrain: Terrain | nul
 }
 
 export function App() {
-  const { world, canUndo, canRedo, setWorld, replaceWorld, undo, redo } = useWorld(useMemo(() => newWorld(), []));
+  const { world, canUndo, canRedo, setWorld, nudgeWorld, replaceWorld, undo, redo } = useWorld(useMemo(() => newWorld(), []));
   const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(DEFAULT_PREFS));
   const [terrain, setTerrain] = useState<Terrain | null>(null);
   const [building, setBuilding] = useState(true);
@@ -128,8 +130,17 @@ export function App() {
   const [keysOpen, setKeysOpen] = useState(false);
   const [loaded, setLoaded] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
-  const body = currentBody(world);
+  // The universe browser takes the place of the settings panel; `universe` is the node it shows the details of.
+  const [universe, setUniverse] = useState<string | null>(null);
+  const here = currentRef(world);
+  const body = here.body;
   const packed = useMemo(() => packStack(body), [body]);
+  const facts = useMemo(() => skyFacts(world, body.id), [world, body.id]);
+  // Undo, redo or opening a file can remove what the browser was showing: fall back to the world.
+  const universeNode =
+    universe === null || universe === WORLD_NODE || universe === PLANES_NODE || findBody(world, universe) || findSystem(world, universe)
+      ? universe
+      : WORLD_NODE;
 
   const setPrefs = useCallback((patch: Partial<Prefs>) => setPrefsState((p) => ({ ...p, ...patch })), []);
   useEffect(() => {
@@ -190,7 +201,8 @@ export function App() {
     client.current = c;
     return () => c.dispose();
   }, [say]);
-  const terrainKey = useMemo(() => JSON.stringify({ ...body, name: '', id: '', preset: '' }), [body]);
+  // Only what the generator reads: a new name, note or moon does not rebuild the cells.
+  const terrainKey = useMemo(() => JSON.stringify([packed, body.cells]), [packed, body.cells]);
   useEffect(() => {
     if (!loaded) return;
     setBuilding(true);
@@ -220,13 +232,13 @@ export function App() {
     [openText, say],
   );
 
-  const stateRef = useRef({ prefs, keysOpen });
-  stateRef.current = { prefs, keysOpen };
+  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id });
+  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id };
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && (el as HTMLInputElement).type !== 'range';
-      const { prefs: p, keysOpen: ko } = stateRef.current;
+      const { prefs: p, keysOpen: ko, universe: uo, at } = stateRef.current;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
       if (mod && k === 'z') {
@@ -242,6 +254,7 @@ export function App() {
       if (e.key === 'Escape') {
         if (ko) setKeysOpen(false);
         else if (typing) el!.blur();
+        else if (uo !== null) setUniverse(null);
         return;
       }
       if (typing) return;
@@ -251,6 +264,7 @@ export function App() {
       else if (k === 'o') setPrefs({ overlay: OVERLAYS[(OVERLAYS.findIndex((o) => o.value === p.overlay) + 1) % OVERLAYS.length].value });
       else if (k === 'r') reroll();
       else if (e.key === '[') setPrefs({ panel: !p.panel });
+      else if (k === 'u') setUniverse(uo === null ? at : null);
       else if (e.key === '?') setKeysOpen(!ko);
       else if (e.key === '+' || e.key === '=') setPrefs({ view: zoomView(p.view, 1.4) });
       else if (e.key === '-' || e.key === '_') setPrefs({ view: zoomView(p.view, 1 / 1.4) });
@@ -292,13 +306,16 @@ export function App() {
             { value: 'narrative', label: 'Narrative', disabled: true, title: 'History and stories arrive in a later milestone' },
           ]}
         />
-        <input
-          className="world-name"
-          aria-label="World name"
-          value={world.name}
-          onChange={(e) => setWorld({ ...world, name: e.target.value }, 'world-name')}
-          onKeyDown={(e) => e.stopPropagation()}
-        />
+        <Crumbs world={world} onOpen={setUniverse} />
+        <button
+          type="button"
+          className="universe-toggle"
+          aria-pressed={universeNode !== null}
+          onClick={() => setUniverse(universeNode === null ? body.id : null)}
+          title="Every star system, planet, moon and plane in this world (U)"
+        >
+          Universe
+        </button>
         <div className="spacer" />
         <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl Z)">
           Undo
@@ -332,9 +349,22 @@ export function App() {
       </header>
 
       <div className="main">
-        {prefs.panel && (
+        {universeNode !== null ? (
+          <UniverseBrowser
+            world={world}
+            focus={universeNode}
+            onFocus={setUniverse}
+            onWorld={setWorld}
+            onSelect={(id) => nudgeWorld(selectBody(world, id))}
+            onClose={() => setUniverse(null)}
+            say={say}
+          />
+        ) : prefs.panel && (
           <PlanetPanel
             body={body}
+            parentName={here.parent?.name ?? ''}
+            facts={facts}
+            onUniverse={() => setUniverse(body.id)}
             thumbs={thumbs}
             advanced={prefs.advanced}
             onAdvanced={(advanced) => setPrefs({ advanced })}
