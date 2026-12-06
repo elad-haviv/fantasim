@@ -1,0 +1,497 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import {
+  APP_VERSION, GENERATOR_VERSION, WorldFileError, generatorChanged, newWorld, packStack, parseWorld, rerollSeed,
+  type Body, type WorldFile,
+} from '@fantasim/core';
+import type { Overlay, View } from '@fantasim/render';
+import { zoomView } from '@fantasim/render';
+import { BIOMES, type Terrain } from '@fantasim/terrain';
+import { MapView, type HoverInfo } from './MapView';
+import { PlanetPanel } from './panels/PlanetPanel';
+import { Segmented } from './panels/controls';
+import { autosave, downloadWorld, loadAutosave, loadPrefs, savePrefs } from './storage';
+import { currentBody, useWorld, withBody } from './store';
+import { TerrainClient } from './terrainClient';
+
+interface Prefs {
+  view: View;
+  overlay: Overlay;
+  overlayAlpha: number;
+  graticule: boolean;
+  contours: boolean;
+  rivers: boolean;
+  mesh: boolean;
+  advanced: boolean;
+  panel: boolean;
+  welcomed: boolean;
+}
+
+const DEFAULT_PREFS: Prefs = {
+  view: { lon: 0, lat: 0.25, zoom: 1, proj: 'globe' },
+  overlay: 'none',
+  overlayAlpha: 0.75,
+  graticule: false,
+  contours: false,
+  rivers: true,
+  mesh: false,
+  advanced: false,
+  panel: true,
+  welcomed: false,
+};
+
+const OVERLAYS: { value: Overlay; label: string }[] = [
+  { value: 'none', label: 'Atlas' },
+  { value: 'height', label: 'Height' },
+  { value: 'biome', label: 'Biomes' },
+  { value: 'water', label: 'Water' },
+];
+
+const KEYS: [string, string][] = [
+  ['Drag', 'Move the map'],
+  ['Scroll', 'Zoom in and out'],
+  ['Double-click', 'Centre and zoom in'],
+  ['Arrows', 'Move the map'],
+  ['+  −', 'Zoom'],
+  ['G', 'Switch between globe and flat map'],
+  ['O', 'Next overlay'],
+  ['R', 'Reroll the planet'],
+  ['[', 'Hide or show the settings'],
+  ['Ctrl Z', 'Undo'],
+  ['Ctrl Shift Z', 'Redo'],
+  ['Ctrl S', 'Save the world as a file'],
+  ['Ctrl O', 'Open a world file'],
+  ['?', 'This list'],
+  ['Esc', 'Close'],
+];
+
+const deg = (rad: number, pos: string, neg: string) => `${Math.abs((rad * 180) / Math.PI).toFixed(1)}° ${rad >= 0 ? pos : neg}`;
+const metres = (e: number) =>
+  e > 0 ? `${Math.round((e * 8800) / 10) * 10} m` : `${Math.round((-e * 9000) / 10) * 10} m deep`;
+const celsius = (t: number) => `${Math.round(-32 + t * 66)} °C`;
+
+function Legend({ overlay, terrain }: { overlay: Overlay; terrain: Terrain | null }) {
+  if (overlay === 'none') return null;
+  if (overlay === 'biome') {
+    const counts = terrain?.stats.biomeCounts;
+    const total = terrain?.stats.cells ?? 1;
+    const rows = BIOMES.map((b, i) => ({ b, share: counts ? counts[i] / total : 0 })).filter((r) => !counts || r.share > 0.002);
+    return (
+      <div className="legend" aria-label="Biome colours">
+        <h3>Biomes</h3>
+        <ul>
+          {rows.map(({ b, share }) => (
+            <li key={b.name}>
+              <i style={{ background: `rgb(${b.color.join(',')})` }} />
+              <span>{b.name}</span>
+              {counts && <em>{share < 0.01 ? '<1' : Math.round(share * 100)}%</em>}
+            </li>
+          ))}
+        </ul>
+      </div>
+    );
+  }
+  const height = overlay === 'height';
+  return (
+    <div className="legend" aria-label={height ? 'Height colours' : 'Water colours'}>
+      <h3>{height ? 'Height' : 'Water'}</h3>
+      <div className={'ramp ' + (height ? 'ramp-land' : 'ramp-wet')} />
+      <div className="ramp-ends">
+        <span>{height ? 'Shore' : 'Dry land'}</span>
+        <span>{height ? 'Peaks' : 'Wet land'}</span>
+      </div>
+      <div className="ramp ramp-sea" />
+      <div className="ramp-ends">
+        <span>Shallow sea</span>
+        <span>Deep sea</span>
+      </div>
+      {height ? <p>Lines join places of equal height.</p> : <p>Rivers are drawn where enough rain gathers.</p>}
+    </div>
+  );
+}
+
+export function App() {
+  const { world, canUndo, canRedo, setWorld, replaceWorld, undo, redo } = useWorld(useMemo(() => newWorld(), []));
+  const [prefs, setPrefsState] = useState<Prefs>(() => loadPrefs(DEFAULT_PREFS));
+  const [terrain, setTerrain] = useState<Terrain | null>(null);
+  const [building, setBuilding] = useState(true);
+  const [thumbs, setThumbs] = useState<ImageData[]>([]);
+  const [hover, setHover] = useState<HoverInfo | null>(null);
+  const [fps, setFps] = useState<number | null>(null);
+  const [notice, setNotice] = useState<{ text: string; bad: boolean } | null>(null);
+  const [fatal, setFatal] = useState<string | null>(null);
+  const [keysOpen, setKeysOpen] = useState(false);
+  const [loaded, setLoaded] = useState(false);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const body = currentBody(world);
+  const packed = useMemo(() => packStack(body), [body]);
+
+  const setPrefs = useCallback((patch: Partial<Prefs>) => setPrefsState((p) => ({ ...p, ...patch })), []);
+  useEffect(() => {
+    const id = setTimeout(() => savePrefs(prefs), 400);
+    return () => clearTimeout(id);
+  }, [prefs]);
+
+  const say = useCallback((text: string, bad = false) => setNotice({ text, bad }), []);
+  useEffect(() => {
+    if (!notice) return;
+    const id = setTimeout(() => setNotice(null), notice.bad ? 9000 : 4500);
+    return () => clearTimeout(id);
+  }, [notice]);
+
+  const openText = useCallback(
+    (text: string, quiet = false) => {
+      try {
+        const w = parseWorld(text);
+        replaceWorld(w);
+        if (!quiet) {
+          say(
+            generatorChanged(w)
+              ? `Opened “${w.name}”. It was made with generator ${w.generator}; this app uses ${GENERATOR_VERSION}, so the planet may look different.`
+              : `Opened “${w.name}”.`,
+            generatorChanged(w),
+          );
+        }
+      } catch (err) {
+        say(err instanceof WorldFileError ? err.message : 'That file could not be opened.', true);
+      }
+    },
+    [replaceWorld, say],
+  );
+
+  // Pick up the world from the last visit.
+  useEffect(() => {
+    loadAutosave()
+      .then((text) => text && openText(text, true))
+      .catch(() => undefined)
+      .finally(() => setLoaded(true));
+  }, [openText]);
+  useEffect(() => {
+    if (!loaded) return;
+    const id = setTimeout(() => autosave(world).catch(() => undefined), 600);
+    return () => clearTimeout(id);
+  }, [world, loaded]);
+
+  // The real planet, on cells, in a worker. The GPU preview does not wait for it.
+  const client = useRef<TerrainClient | null>(null);
+  useEffect(() => {
+    const c = new TerrainClient(
+      (t, error) => {
+        if (t) setTerrain(t);
+        else if (error) say('The planet’s cells could not be built: ' + error, true);
+      },
+      setBuilding,
+    );
+    client.current = c;
+    return () => c.dispose();
+  }, [say]);
+  const terrainKey = useMemo(() => JSON.stringify({ ...body, name: '', id: '', preset: '' }), [body]);
+  useEffect(() => {
+    if (!loaded) return;
+    setBuilding(true);
+    const id = setTimeout(() => client.current?.request(body), 220);
+    return () => clearTimeout(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [terrainKey, loaded]);
+
+  const changeBody = useCallback((b: Body, tag?: string) => setWorld(withBody(world, b), tag), [world, setWorld]);
+  const reroll = useCallback(() => {
+    changeBody({ ...body, seed: rerollSeed(body.seed, Date.now()) });
+  }, [body, changeBody]);
+  const save = useCallback(() => {
+    downloadWorld(world);
+    say('Saved as a .fantasim file in your downloads.');
+  }, [world, say]);
+  const startNew = useCallback(() => {
+    const seed = rerollSeed(body.seed, Date.now());
+    setWorld(newWorld('Continents', seed));
+    say('A new world. Undo brings the last one back.');
+  }, [body.seed, setWorld, say]);
+  const readFile = useCallback(
+    (file: File | undefined | null) => {
+      if (!file) return;
+      file.text().then((t) => openText(t), () => say('That file could not be read.', true));
+    },
+    [openText, say],
+  );
+
+  const stateRef = useRef({ prefs, keysOpen });
+  stateRef.current = { prefs, keysOpen };
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      const typing = !!el && (el.tagName === 'INPUT' || el.tagName === 'SELECT' || el.tagName === 'TEXTAREA') && (el as HTMLInputElement).type !== 'range';
+      const { prefs: p, keysOpen: ko } = stateRef.current;
+      const mod = e.ctrlKey || e.metaKey;
+      const k = e.key.toLowerCase();
+      if (mod && k === 'z') {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+        return;
+      }
+      if (mod && k === 'y') return e.preventDefault(), redo();
+      if (mod && k === 's') return e.preventDefault(), save();
+      if (mod && k === 'o') return e.preventDefault(), fileInput.current?.click();
+      if (mod || e.altKey) return;
+      if (e.key === 'Escape') {
+        if (ko) setKeysOpen(false);
+        else if (typing) el!.blur();
+        return;
+      }
+      if (typing) return;
+      const step = 0.35 / p.view.zoom;
+      if (k === 'g') setPrefs({ view: { ...p.view, proj: p.view.proj === 'globe' ? 'flat' : 'globe' } });
+      else if (k === 'o') setPrefs({ overlay: OVERLAYS[(OVERLAYS.findIndex((o) => o.value === p.overlay) + 1) % OVERLAYS.length].value });
+      else if (k === 'r') reroll();
+      else if (e.key === '[') setPrefs({ panel: !p.panel });
+      else if (e.key === '?') setKeysOpen(!ko);
+      else if (e.key === '+' || e.key === '=') setPrefs({ view: zoomView(p.view, 1.4) });
+      else if (e.key === '-' || e.key === '_') setPrefs({ view: zoomView(p.view, 1 / 1.4) });
+      else if (e.key === 'ArrowLeft') setPrefs({ view: { ...p.view, lon: p.view.lon - step } });
+      else if (e.key === 'ArrowRight') setPrefs({ view: { ...p.view, lon: p.view.lon + step } });
+      else if (e.key === 'ArrowUp') setPrefs({ view: { ...p.view, lat: Math.min(Math.PI / 2, p.view.lat + step) } });
+      else if (e.key === 'ArrowDown') setPrefs({ view: { ...p.view, lat: Math.max(-Math.PI / 2, p.view.lat - step) } });
+      else return;
+      e.preventDefault();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [undo, redo, save, reroll, setPrefs]);
+
+  const onView = useCallback((view: View) => setPrefs({ view }), [setPrefs]);
+  const onMapError = useCallback((m: string) => setFatal(m), []);
+  const stats = terrain?.stats;
+
+  return (
+    <div
+      className="app"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        readFile(e.dataTransfer.files[0]);
+      }}
+    >
+      <header className="topbar">
+        <div className="wordmark" title={`Fantasim ${APP_VERSION}`}>
+          Fantasim
+        </div>
+        <Segmented
+          label="Workspace"
+          value="map"
+          onChange={() => undefined}
+          options={[
+            { value: 'map', label: 'Map' },
+            { value: 'lore', label: 'Lore', disabled: true, title: 'The encyclopaedia arrives in a later milestone' },
+            { value: 'narrative', label: 'Narrative', disabled: true, title: 'History and stories arrive in a later milestone' },
+          ]}
+        />
+        <input
+          className="world-name"
+          aria-label="World name"
+          value={world.name}
+          onChange={(e) => setWorld({ ...world, name: e.target.value }, 'world-name')}
+          onKeyDown={(e) => e.stopPropagation()}
+        />
+        <div className="spacer" />
+        <button type="button" onClick={undo} disabled={!canUndo} title="Undo (Ctrl Z)">
+          Undo
+        </button>
+        <button type="button" onClick={redo} disabled={!canRedo} title="Redo (Ctrl Shift Z)">
+          Redo
+        </button>
+        <span className="sep" />
+        <button type="button" onClick={startNew} title="Start a new world">
+          New
+        </button>
+        <button type="button" onClick={() => fileInput.current?.click()} title="Open a .fantasim file (Ctrl O)">
+          Open
+        </button>
+        <button type="button" className="primary" onClick={save} title="Save the world as a .fantasim file (Ctrl S)">
+          Save
+        </button>
+        <button type="button" className="round" onClick={() => setKeysOpen(true)} title="Keys (?)" aria-label="Keys">
+          ?
+        </button>
+        <input
+          ref={fileInput}
+          type="file"
+          accept=".fantasim,application/json"
+          hidden
+          onChange={(e) => {
+            readFile(e.target.files?.[0]);
+            e.target.value = '';
+          }}
+        />
+      </header>
+
+      <div className="main">
+        {prefs.panel && (
+          <PlanetPanel
+            body={body}
+            thumbs={thumbs}
+            advanced={prefs.advanced}
+            onAdvanced={(advanced) => setPrefs({ advanced })}
+            onChange={changeBody}
+            onReroll={reroll}
+          />
+        )}
+        <div className="stage">
+          {fatal ? (
+            <div className="fatal">
+              <h2>The map cannot be drawn here</h2>
+              <p>{fatal}</p>
+            </div>
+          ) : (
+            <MapView
+              packed={packed}
+              layerCount={body.stack.length}
+              terrain={terrain}
+              view={prefs.view}
+              onView={onView}
+              overlay={prefs.overlay}
+              overlayAlpha={prefs.overlayAlpha}
+              graticule={prefs.graticule}
+              contours={prefs.contours}
+              rivers={prefs.rivers}
+              mesh={prefs.mesh && prefs.advanced}
+              onHover={setHover}
+              onThumbs={setThumbs}
+              onFps={setFps}
+              onError={onMapError}
+            />
+          )}
+
+          <div className="toolbar">
+            <button type="button" className="panel-toggle" onClick={() => setPrefs({ panel: !prefs.panel })} title="Hide or show the settings ([)" aria-pressed={prefs.panel}>
+              {prefs.panel ? '‹ Settings' : 'Settings ›'}
+            </button>
+            <Segmented
+              label="Map shape"
+              value={prefs.view.proj}
+              options={[
+                { value: 'globe', label: 'Globe', title: 'Globe (G)' },
+                { value: 'flat', label: 'Flat map', title: 'Flat map (G)' },
+              ]}
+              onChange={(proj) => setPrefs({ view: { ...prefs.view, proj } })}
+            />
+            <Segmented label="Overlay" value={prefs.overlay} options={OVERLAYS.map((o) => ({ ...o, title: o.label + ' (O for the next)' }))} onChange={(overlay) => setPrefs({ overlay })} />
+            {prefs.overlay !== 'none' && (
+              <input
+                className="alpha"
+                type="range"
+                min={0.2}
+                max={1}
+                step={0.01}
+                value={prefs.overlayAlpha}
+                aria-label="Overlay strength"
+                title="Overlay strength"
+                onChange={(e) => setPrefs({ overlayAlpha: Number(e.target.value) })}
+              />
+            )}
+            <label className="check">
+              <input type="checkbox" checked={prefs.rivers} onChange={(e) => setPrefs({ rivers: e.target.checked })} />
+              Rivers
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={prefs.graticule} onChange={(e) => setPrefs({ graticule: e.target.checked })} />
+              Grid
+            </label>
+            <label className="check">
+              <input type="checkbox" checked={prefs.contours} onChange={(e) => setPrefs({ contours: e.target.checked })} />
+              Contours
+            </label>
+            {prefs.advanced && (
+              <label className="check" title="The cell mesh the planet is computed on. Drawn when the map is still.">
+                <input type="checkbox" checked={prefs.mesh} onChange={(e) => setPrefs({ mesh: e.target.checked })} />
+                Cells
+              </label>
+            )}
+            {prefs.view.zoom !== 1 && (
+              <button type="button" onClick={() => setPrefs({ view: { ...prefs.view, zoom: 1 } })} title="Show the whole planet">
+                Whole planet
+              </button>
+            )}
+          </div>
+
+          <Legend overlay={prefs.overlay} terrain={terrain} />
+
+          {!prefs.welcomed && (
+            <div className="coach" role="note">
+              <h3>Start here</h3>
+              <p>
+                This is {body.name}. Drag to turn it and scroll to zoom. <b>Reroll</b> gives a new planet, and the noise
+                layers on the left shape the land.
+              </p>
+              <button type="button" className="primary" onClick={() => setPrefs({ welcomed: true })}>
+                Got it
+              </button>
+            </div>
+          )}
+
+          {notice && (
+            <div className={'toast' + (notice.bad ? ' bad' : '')} role="status">
+              {notice.text}
+            </div>
+          )}
+        </div>
+      </div>
+
+      <footer className="status">
+        <div className="readout">
+          {hover ? (
+            <>
+              <span>
+                {deg(hover.lat, 'N', 'S')}, {deg(hover.lon, 'E', 'W')}
+              </span>
+              {hover.cell && (
+                <>
+                  <b>{hover.cell.biome}</b>
+                  <span>{metres(hover.cell.elev)}</span>
+                  <span title="A rough yearly average">{celsius(hover.cell.temp)}</span>
+                  {hover.cell.elev > 0 && <span>{Math.round(hover.cell.moist * 100)}% moisture</span>}
+                  {hover.cell.river && <span>river</span>}
+                </>
+              )}
+            </>
+          ) : (
+            <span className="quiet">Point at the map to read a place.</span>
+          )}
+        </div>
+        <div className="facts">
+          {building ? (
+            <span className="busy">Working out cells, rivers and biomes…</span>
+          ) : stats ? (
+            <span title="The map you see is a live preview; these are the real cells behind it.">
+              {stats.cells.toLocaleString('en')} cells · {Math.round(stats.landFraction * 100)}% land · {stats.rivers} rivers · built in {stats.ms} ms
+            </span>
+          ) : null}
+          {fps !== null && <span title="Frame rate while the map was last being moved">{fps} fps</span>}
+        </div>
+      </footer>
+
+      {keysOpen && (
+        <div className="scrim" onClick={() => setKeysOpen(false)}>
+          <div className="sheet" role="dialog" aria-label="Keys" onClick={(e) => e.stopPropagation()}>
+            <header>
+              <h2>Keys</h2>
+              <button type="button" onClick={() => setKeysOpen(false)}>
+                Close
+              </button>
+            </header>
+            <dl>
+              {KEYS.map(([k, what]) => (
+                <div key={k}>
+                  <dt>{k}</dt>
+                  <dd>{what}</dd>
+                </div>
+              ))}
+            </dl>
+            <p className="quiet">
+              Fantasim {APP_VERSION}, generator {GENERATOR_VERSION}. Worlds stay in this browser until you save them as a file.
+            </p>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
