@@ -46,7 +46,7 @@ function hsl(h: number, s: number, l: number): RGB {
 export function ownerColour(hue: number): RGB {
   const h = ((hue % 1) + 1) % 1;
   const depth = Math.floor((((h * 7.31) % 1) + 1) % 1 * 3);
-  return hsl(h, [0.52, 0.62, 0.44][depth], [0.47, 0.36, 0.58][depth]);
+  return hsl(h, [0.46, 0.55, 0.4][depth], [0.5, 0.38, 0.6][depth]);
 }
 
 export const css = (c: RGB) => `rgb(${c[0]}, ${c[1]}, ${c[2]})`;

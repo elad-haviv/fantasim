@@ -214,7 +214,7 @@ void main(){
  if(uOv==4){if(land){vec4 d0=cdat(p,wp);if(d0.a>0.){vec3 ex=ddx*1.5,ey=ddy*1.5;
    vec4 d1=cdat(p+ex,wp),d2=cdat(p-ex,wp),d3=cdat(p+ey,wp),d4=cdat(p-ey,wp);
    float bd=step(.002,max(max(distance(d1,d0),distance(d2,d0)),max(distance(d3,d0),distance(d4,d0))));
-   col=mix(col,d0.rgb*(.8+.25*sh),a*.62);col=mix(col,d0.rgb*.5,bd*min(1.,a*1.4)*rim);}}}
+   col=mix(col,d0.rgb*(.8+.25*sh),a*.58);col=mix(col,d0.rgb*.5,bd*min(1.,a*1.4)*rim);}}}
  else if(uOv>=5){if(land||uOv==6){vec4 d0=cdat(p,wp);col=mix(col,d0.rgb*(land?(.75+.3*sh):1.),a*d0.a);}}
  if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3*rim);}
  // coastline: one crisp ink line at any zoom, because it is the zero-crossing of the height function itself

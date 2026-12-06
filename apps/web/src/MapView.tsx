@@ -601,7 +601,7 @@ export function MapView(props: MapProps) {
       <canvas ref={glCanvas} className="map-gl" />
       <canvas ref={inkCanvas} className="map-ink" />
       {tip && tipFacts && (
-        <div className="place-tip" style={{ left: Math.min(tip.x + 14, (wrap.current?.clientWidth ?? 9999) - 250), top: tip.y + 16 }}>
+        <div className="place-tip" style={{ left: Math.min(tip.x + 16, (wrap.current?.clientWidth ?? 9999) - 250), top: tip.y + 22 }}>
           <b>{tipFacts.name}</b>
           {tipFacts.lines.map((l) => (
             <span key={l}>{l}</span>

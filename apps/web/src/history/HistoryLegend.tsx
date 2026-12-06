@@ -36,7 +36,7 @@ export function HistoryLegend({ overlay }: { overlay: HistoryOverlay }) {
     const list = (overlay === 'states' ? H.view.states : overlay === 'cultures' ? H.view.cultures : H.view.faiths).slice().sort((a, b) => b.pop - a.pop);
     const rows = list.slice(0, MAX_ROWS);
     return (
-      <div className="legend" aria-label={info.title}>
+      <div className="legend legend-wide" aria-label={info.title}>
         <h3>
           {info.title} <small>in year {H.view.year}</small>
         </h3>

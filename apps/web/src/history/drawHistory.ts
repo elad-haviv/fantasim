@@ -61,6 +61,8 @@ interface Prepared {
   routes: { kind: 'road' | 'sea'; line: Vec3[] }[];
 }
 const prepared = new WeakMap<YearView, Prepared>();
+/** Names begin in lower case where they open with "the", for use inside a sentence. On the map they stand alone. */
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
 /** Positions on the sphere and weights, worked out once for a year. */
 function prepare(view: YearView): Prepared {
@@ -69,12 +71,12 @@ function prepare(view: YearView): Prepared {
   const items: Item[] = [];
   for (const s of view.settlements) {
     items.push({
-      id: s.id, name: s.name, v: lonLatToXYZ(s.lon, s.lat), rank: RANK_INDEX[s.rank], capital: s.capital, landmark: null,
+      id: s.id, name: cap(s.name), v: lonLatToXYZ(s.lon, s.lat), rank: RANK_INDEX[s.rank], capital: s.capital, landmark: null,
       weight: Math.log10(s.pop + 1) * 10 + (s.capital ? 22 : 0),
     });
   }
   for (const l of view.landmarks) {
-    items.push({ id: l.id, name: l.name, v: lonLatToXYZ(l.lon, l.lat), rank: -1, capital: false, landmark: l.kind, weight: LANDMARK_WEIGHT[l.kind] });
+    items.push({ id: l.id, name: cap(l.name), v: lonLatToXYZ(l.lon, l.lat), rank: -1, capital: false, landmark: l.kind, weight: LANDMARK_WEIGHT[l.kind] });
   }
   items.sort((a, b) => b.weight - a.weight || (a.id < b.id ? -1 : 1));
   const routes = view.routes.map((r) => ({ kind: r.kind, line: greatCircleLine([r.from, r.to], false, 2) }));
@@ -95,7 +97,7 @@ interface Inks {
 }
 const INKS: Record<MapStyle, Inks> = {
   atlas: {
-    ink: '#2b2118', paper: '#f7f0df', capital: '#8a2f1c', road: 'rgba(104, 62, 30, 0.8)', lane: 'rgba(44, 82, 112, 0.7)',
+    ink: '#2b2118', paper: '#f7f0df', capital: '#8a2f1c', road: 'rgba(104, 62, 30, 0.62)', lane: 'rgba(44, 82, 112, 0.6)',
     sea: '#34566e', wild: '#4c4a2a', fire: '#a8321f',
   },
   satellite: {
@@ -252,7 +254,7 @@ export function drawHistory(ctx: CanvasRenderingContext2D, F: Frame, view: YearV
         }
       }
       ctx.strokeStyle = kind === 'road' ? k.road : k.lane;
-      ctx.lineWidth = kind === 'road' ? 1.5 : 1.3;
+      ctx.lineWidth = kind === 'road' ? 1.25 : 1.2;
       ctx.setLineDash(kind === 'road' ? [5, 3.5] : [1.5, 4.5]);
       ctx.stroke();
     }
@@ -283,10 +285,21 @@ export function drawHistory(ctx: CanvasRenderingContext2D, F: Frame, view: YearV
       ctx.font = font;
       const w = ctx.measureText(it.name).width;
       // To the right of the symbol; to the left when that is taken; an area's name sits on its middle.
-      const tries: [number, number][] = area ? [[x - w / 2, y]] : [[x + r + 5, y], [x - r - 5 - w, y], [x - w / 2, y - r - px * 0.75], [x - w / 2, y + r + px * 0.75]];
+      // The symbol keeps a box of its own (six pixels each way), so the name starts clear of it.
+      const g = Math.max(r, 5) + 5;
+      const tries: [number, number][] = area ? [[x - w / 2, y]] : [[x + g, y], [x - g - w, y], [x - w / 2, y - g - px * 0.45], [x - w / 2, y + g + px * 0.45]];
       for (const [tx, ty] of tries) {
         const b: [number, number, number, number] = [tx - 3, ty - px * 0.62, tx + w + 3, ty + px * 0.62];
         if (!force && (!free(b) || b[0] < 2 || b[2] > F.w - 2)) continue;
+        if (force) {
+          // Over whatever is already written there, on a plate of its own.
+          ctx.fillStyle = k.paper;
+          ctx.globalAlpha = 0.94;
+          ctx.beginPath();
+          ctx.roundRect(b[0] - 2, b[1] - 1, b[2] - b[0] + 4, b[3] - b[1] + 2, 4);
+          ctx.fill();
+          ctx.globalAlpha = 1;
+        }
         ctx.lineJoin = 'round';
         ctx.strokeStyle = k.paper;
         ctx.globalAlpha = o.style === 'satellite' ? 0.8 : 0.9;

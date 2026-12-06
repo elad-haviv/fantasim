@@ -356,6 +356,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .legend-owners li { grid-template-columns: 16px minmax(0, 1fr) auto; min-height: 24px; }
 .legend-owners .link { min-height: 0; font-size: 13.5px; color: var(--ink); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .legend-owners .link:hover:not(:disabled), .legend-owners .link.on { text-decoration: underline; color: var(--accent); }
+.legend-wide { width: 300px; }
 .legend-wait { margin: 0 0 8px !important; font-size: 14px; }
 .legend button.primary { min-height: 32px; font-size: 14px; }
 .readout-history { color: var(--ink); }
