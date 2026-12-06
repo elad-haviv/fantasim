@@ -1,12 +1,18 @@
 import { useState } from 'react';
 import {
-  CELL_COUNTS, MAX_LAYERS, PRESET_NAMES, applyPreset, makeLayer, rerollSeed, type Body, type Layer,
+  CELL_COUNTS, KIND_LABELS, MAX_LAYERS, PRESET_NAMES, applyPreset, makeLayer, rerollSeed, type Body, type Layer,
+  type SkyFacts,
 } from '@fantasim/core';
+import { SkySection } from './SkySection';
 import { LayerCard } from './LayerCard';
 import { Section, Segmented, Slider, pct, signed } from './controls';
 
 export function PlanetPanel(props: {
   body: Body;
+  /** The planet a moon circles, by name; empty otherwise. */
+  parentName: string;
+  facts: SkyFacts | null;
+  onUniverse: () => void;
   thumbs: ImageData[];
   advanced: boolean;
   onAdvanced: (v: boolean) => void;
@@ -20,10 +26,10 @@ export function PlanetPanel(props: {
   const canAdd = b.stack.length < MAX_LAYERS;
 
   return (
-    <aside className="panel" aria-label="Planet settings">
+    <aside className="panel" aria-label={`${KIND_LABELS[b.kind]} settings`}>
       <div className="panel-scroll">
         <Section
-          title="Planet"
+          title={KIND_LABELS[b.kind]}
           aside={
             <Segmented
               label="How many settings to show"
@@ -46,6 +52,12 @@ export function PlanetPanel(props: {
               onKeyDown={(e) => e.stopPropagation()}
             />
           </div>
+          {b.kind === 'plane' && (
+            <p className="help">
+              A plane is a mythic realm outside any star system. For now its map is drawn as a globe, like a planet’s; flat
+              and disc worlds come later.
+            </p>
+          )}
           <div className="row">
             <label htmlFor="preset">Start from</label>
             <select
@@ -73,7 +85,7 @@ export function PlanetPanel(props: {
               onChange={(e) => set({ seed: Math.max(0, Math.min(99999, Math.round(Number(e.target.value) || 0))) }, 'seed')}
               onKeyDown={(e) => e.stopPropagation()}
             />
-            <button type="button" className="primary" onClick={props.onReroll} title="A new planet from the same settings (R)">
+            <button type="button" className="primary" onClick={props.onReroll} title="A new map from the same settings (R)">
               Reroll
             </button>
           </div>
@@ -87,10 +99,11 @@ export function PlanetPanel(props: {
         <Section title="Climate">
           <Slider label="Temperature" value={b.temp} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ temp: v }, 'temp')} />
           <Slider label="Rainfall" value={b.wet} min={-0.5} max={0.5} step={0.01} format={signed} onChange={(v) => set({ wet: v }, 'wet')} />
-          {advanced && (
-            <Slider label="Axial tilt" value={b.tilt} min={0} max={1} step={0.01} format={pct} hint="More tilt means milder poles" onChange={(v) => set({ tilt: v }, 'tilt')} />
-          )}
         </Section>
+
+        {props.facts && (
+          <SkySection body={b} parentName={props.parentName} facts={props.facts} onChange={props.onChange} onUniverse={props.onUniverse} />
+        )}
 
         <Section title="Noise layers" aside={<span className="count">{b.stack.length} of {MAX_LAYERS}</span>}>
           <p className="help">Each layer adds a pattern to the height of the land, from top to bottom. Click a layer to change it.</p>

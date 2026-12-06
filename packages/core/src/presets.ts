@@ -3,8 +3,11 @@ import {
   APP_VERSION,
   FORMAT_VERSION,
   GENERATOR_VERSION,
+  SKY_DEFAULTS,
   makeLayer,
+  tiltFromDegrees,
   type Body,
+  type BodyKind,
   type Layer,
   type WorldFile,
 } from './world';
@@ -115,20 +118,27 @@ export function applyPreset(body: Body, presetName: string): Body {
   };
 }
 
-export function newBody(presetName: string, seed: number, id = 'body-1'): Body {
+/** The preset a new body of each kind starts from. */
+export const KIND_PRESETS: Record<BodyKind, string> = { planet: 'Continents', moon: 'Ice moon', plane: 'Shattered isles' };
+
+export function newBody(presetName: string, seed: number, id = 'body-1', kind: BodyKind = 'planet'): Body {
   const base: Body = {
     id,
     name: planetName(seed),
-    kind: 'planet',
+    kind,
     seed,
     cells: 40000,
     sea: 0.5,
     curve: 1.3,
     temp: 0,
     wet: 0,
-    tilt: 0.4,
+    tilt: tiltFromDegrees(SKY_DEFAULTS.tiltDeg),
     preset: presetName,
     stack: [],
+    sky: { ...SKY_DEFAULTS },
+    orbitDays: 28,
+    note: '',
+    moons: [],
   };
   return applyPreset(base, presetName);
 }
@@ -144,8 +154,10 @@ export function newWorld(presetName = 'Continents', seed = 7341, now: Date = new
     name: `The world of ${body.name}`,
     created: iso,
     modified: iso,
-    current: 0,
-    bodies: [body],
+    current: body.id,
+    systems: [{ id: 'system-1', name: `${body.name} system`, star: { name: planetName(seed + 1), kind: 'yellow' }, bodies: [body] }],
+    planes: [],
+    portals: [],
   };
 }
 

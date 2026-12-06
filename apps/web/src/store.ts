@@ -1,5 +1,5 @@
 import { useCallback, useReducer, useRef } from 'react';
-import type { Body, WorldFile } from '@fantasim/core';
+import type { WorldFile } from '@fantasim/core';
 
 interface History {
   past: WorldFile[];
@@ -9,6 +9,7 @@ interface History {
 
 type Action =
   | { kind: 'set'; world: WorldFile; merge: boolean }
+  | { kind: 'quiet'; world: WorldFile }
   | { kind: 'replace'; world: WorldFile }
   | { kind: 'undo' }
   | { kind: 'redo' };
@@ -23,6 +24,9 @@ function reduce(h: History, a: Action): History {
       return a.merge
         ? { ...h, present: a.world, future: [] }
         : { past: [...h.past.slice(-LIMIT + 1), h.present], present: a.world, future: [] };
+    case 'quiet':
+      // A change that is not worth an undo step, such as which map is open.
+      return { ...h, present: a.world };
     case 'replace':
       return { past: [], present: a.world, future: [] };
     case 'undo':
@@ -48,6 +52,10 @@ export function useWorld(initial: WorldFile) {
     last.current = { tag, at: now };
     dispatch({ kind: 'set', world, merge });
   }, []);
+  const nudgeWorld = useCallback((world: WorldFile) => {
+    last.current = { tag: '', at: 0 };
+    dispatch({ kind: 'quiet', world });
+  }, []);
   const replaceWorld = useCallback((world: WorldFile) => {
     last.current = { tag: '', at: 0 };
     dispatch({ kind: 'replace', world });
@@ -61,15 +69,5 @@ export function useWorld(initial: WorldFile) {
     dispatch({ kind: 'redo' });
   }, []);
 
-  return { world: h.present, canUndo: h.past.length > 0, canRedo: h.future.length > 0, setWorld, replaceWorld, undo, redo };
-}
-
-export function currentBody(world: WorldFile): Body {
-  return world.bodies[world.current] ?? world.bodies[0];
-}
-
-export function withBody(world: WorldFile, body: Body): WorldFile {
-  const bodies = world.bodies.slice();
-  bodies[world.current] = body;
-  return { ...world, bodies };
+  return { world: h.present, canUndo: h.past.length > 0, canRedo: h.future.length > 0, setWorld, nudgeWorld, replaceWorld, undo, redo };
 }
