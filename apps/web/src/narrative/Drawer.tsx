@@ -1,6 +1,6 @@
-import { eventParts, nameOf, type History, type YearView } from '@fantasim/sim';
+import { nameOf, type History, type YearView } from '@fantasim/sim';
 import { Name, Sentence } from './Chronicle';
-import { CATEGORY, KIND_LABEL, categoryOf, describe, entityFacts, entityTimeline, kindOf, partsOf, rulersOf, type EventIndex } from './model';
+import { eventPartsOf, CATEGORY, KIND_LABEL, categoryOf, describe, entityFacts, entityTimeline, kindOf, partsOf, rulersOf, type EventIndex } from './model';
 
 export interface DrawerProps {
   history: History;
@@ -39,7 +39,8 @@ export function Drawer(p: DrawerProps) {
   const record = h[kind === 'settlement' ? 'settlements' : kind === 'state' ? 'states' : kind === 'culture' ? 'cultures' : kind === 'faith' ? 'faiths' : kind === 'ruler' ? 'rulers' : kind === 'war' ? 'wars' : 'landmarks'][h.index[id].idx];
   const names = 'names' in record ? record.names.filter((n) => n.year <= cut && !n.name.includes('[[')) : [];
   const isFollowed = p.followed.has(id);
-  const title = nameOf(h, id, year);
+  const raw = nameOf(h, id, year);
+  const title = raw.charAt(0).toUpperCase() + raw.slice(1);
 
   return (
     <aside className="nv-drawer" aria-label={`Entry: ${title}`}>
@@ -84,7 +85,8 @@ export function Drawer(p: DrawerProps) {
             {facts.map((f, k) => (
               <div key={k}>
                 <dt>{f.label}</dt>
-                <dd>{f.id ? <Name id={f.id} onOpen={p.onOpen} followed={p.followed.has(f.id)}>{f.value}</Name> : f.value}</dd>
+                <dd>{f.id ? <Name id={f.id} onOpen={p.onOpen} followed={p.followed.has(f.id)}>{f.value}</Name> : f.value}
+                  {f.note && <small> {f.note}</small>}</dd>
               </div>
             ))}
           </dl>
@@ -155,7 +157,7 @@ export function Drawer(p: DrawerProps) {
                       {ev.year}
                     </button>
                     <span>
-                      <Sentence parts={eventParts(h, ev)} onOpen={p.onOpen} followed={p.followed} />
+                      <Sentence parts={eventPartsOf(h, ev)} onOpen={p.onOpen} followed={p.followed} />
                     </span>
                   </li>
                 );

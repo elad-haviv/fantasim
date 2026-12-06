@@ -44,7 +44,7 @@ export function StatsChart({ history: h, year, onYear, upTo }: ChartProps) {
   const yearAt = (px: number) => Math.round(Math.max(from, Math.min(end, from + ((px - M.l) / pw) * (to - from))));
   const now = Math.max(from, Math.min(end, year));
   const at = hover ?? now;
-  const ticks = yearTicks(from, to, Math.max(2, Math.floor(pw / 64)));
+  const ticks = yearTicks(from, to, Math.max(2, Math.floor(pw / 46)));
 
   const move = (e: PointerEvent<HTMLDivElement>) => setHover(yearAt(e.clientX - e.currentTarget.getBoundingClientRect().left));
 
@@ -103,9 +103,7 @@ export function StatsChart({ history: h, year, onYear, upTo }: ChartProps) {
           </text>
         ))}
       </svg>
-      <p className="nv-chart-note">
-        <span className="nv-chart-key" aria-hidden="true" /> Year {now}, where you are reading. Years run along the bottom.
-      </p>
+      <p className="nv-chart-note">The dark line marks year {now}, where you are reading. Click a year to go there.</p>
     </div>
   );
 }

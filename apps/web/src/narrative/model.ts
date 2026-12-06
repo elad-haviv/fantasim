@@ -4,7 +4,7 @@
  * no DOM, no React. Everything is derived from a `History` with the engine's readers.
  */
 import {
-  entityOf, eventParts, eventText, nameOf, valueAt,
+  entityOf, eventText, nameOf, valueAt,
   type EntityKind, type EventKind, type History, type SimEvent, type YearView,
 } from '@fantasim/sim';
 
@@ -226,10 +226,32 @@ export function lifespan(h: History, id: string): { from: number; to: number | n
   return { from: (e as { founded: number }).founded, to: (e as { ended: number | null }).ended };
 }
 
-/** A sentence with `[[id]]` names, in pieces: plain text, and names that carry their id. */
+/**
+ * A sentence with `[[id]]` names, in pieces: plain text, and names that carry their id, each as
+ * it was called in that year. Only the first letter of a sentence is raised, so "the Kingdom of
+ * Aren" keeps its small "the" in the middle of one.
+ */
 export function partsOf(h: History, text: string, year: number): { text: string; id?: string }[] {
-  return eventParts(h, { text, year } as SimEvent);
+  const out: { text: string; id?: string }[] = [];
+  let last = 0, opens = true;
+  const push = (t: string, id?: string) => {
+    if (!t) return;
+    if (!id) t = t.replace(/([.!?]\s+)([a-z])/g, (_, lead: string, ch: string) => lead + ch.toUpperCase());
+    if (opens) t = t.charAt(0).toUpperCase() + t.slice(1);
+    opens = /[.!?]\s*$/.test(t);
+    out.push(id ? { text: t, id } : { text: t });
+  };
+  for (const m of text.matchAll(TOKEN)) {
+    push(text.slice(last, m.index));
+    if (h.index[m[1]]) push(nameOf(h, m[1], year), m[1]);
+    else push(m[0]);
+    last = m.index + m[0].length;
+  }
+  push(text.slice(last));
+  return out;
 }
+/** An event's sentence in pieces. */
+export const eventPartsOf = (h: History, ev: SimEvent) => partsOf(h, ev.text, ev.year);
 
 export interface Milestone {
   year: number;
@@ -368,6 +390,8 @@ export interface Fact {
   /** Plain text, or a name to link. */
   value: string;
   id?: string;
+  /** A few plain words after the value. */
+  note?: string;
 }
 
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
@@ -400,7 +424,7 @@ export function entityFacts(h: History, id: string, view: YearView): { alive: bo
       status = before ? `Not yet founded in year ${y}. Founded in ${st.founded}.` : after ? `Gone by year ${y}: ${END_WORDS[st.endCause ?? 'abandoned']} in ${st.ended}.` : '';
       if (v) {
         facts.push({ label: 'Rank', value: v.tier });
-        if (v.ruler) facts.push({ label: 'Ruler', value: `${v.ruler.title} ${v.ruler.name}, since ${v.ruler.from}`, id: v.ruler.id });
+        if (v.ruler) facts.push({ label: 'Ruler', value: `${v.ruler.title} ${v.ruler.name}`, id: v.ruler.id, note: `since ${v.ruler.from}` });
         facts.push(...link('Capital', v.capital), { label: 'Settlements', value: num(v.settlements) }, { label: 'People', value: num(v.pop) });
         facts.push(...link('People of', v.culture), ...link('Faith', v.faith));
         for (const w of v.atWar) facts.push(...link('At war with', w));
@@ -576,7 +600,7 @@ export function whatChanged(h: History, va: YearView, vb: YearView, highlights =
 /** A count in a few characters: 950, 1.2k, 34k, 1.2M. */
 export function short(n: number): string {
   const a = Math.abs(n);
-  if (a < 1000) return String(Math.round(n));
+  if (a < 1000) return Number.isInteger(n) ? String(n) : n.toFixed(1).replace(/\.0$/, '');
   if (a < 1e6) return (n / 1000).toFixed(a < 1e4 ? 1 : 0).replace(/\.0$/, '') + 'k';
   if (a < 1e9) return (n / 1e6).toFixed(a < 1e7 ? 1 : 0).replace(/\.0$/, '') + 'M';
   return (n / 1e9).toFixed(1).replace(/\.0$/, '') + 'B';

@@ -105,7 +105,7 @@
 .nv-name:hover { text-decoration-color: currentColor; background: rgba(122, 59, 34, 0.08); }
 .nv-name.followed { color: var(--focus); text-decoration-color: rgba(31, 95, 168, 0.5); font-weight: 600; }
 .nv-first { display: inline-block; margin-left: 8px; padding: 0 7px; border: 1px solid var(--line-2); border-radius: 10px; font: 600 var(--label) / 1.6 var(--sans); color: var(--grey); letter-spacing: 0.03em; vertical-align: 0.12em; white-space: nowrap; background: var(--card); }
-.nv-where { margin-left: 8px; min-height: 0; padding: 0 7px; border-radius: 10px; font: 400 var(--label) / 1.6 var(--sans); color: var(--grey); vertical-align: 0.12em; opacity: 0; }
+.nv-where { position: absolute; right: 14px; top: 7px; min-height: 28px; padding: 0 10px; border-radius: 14px; font: 400 var(--label) / 1.6 var(--sans); color: var(--grey); opacity: 0; box-shadow: 0 1px 5px rgba(60, 40, 10, 0.15); }
 .nv-ev:hover .nv-where, .nv-where:focus-visible { opacity: 1; }
 
 /* Small year buttons used in lists. */
@@ -113,7 +113,7 @@
 button.nv-y:hover:not(:disabled) { background: transparent; text-decoration: underline; }
 .nv-y.plain { color: var(--grey); }
 .nv-story { list-style: none; margin: 0; padding: 0; }
-.nv-story li { display: grid; grid-template-columns: calc(50px * var(--fs)) 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font: var(--body) / 1.5 var(--serif); }
+.nv-story li { display: grid; align-items: baseline; grid-template-columns: calc(50px * var(--fs)) 1fr; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--line); font: var(--body) / 1.5 var(--serif); }
 .nv-story li:last-child { border-bottom: 0; }
 .nv-story li.later { opacity: 0.55; }
 .nv-story li.end > span { font-style: italic; }
@@ -147,10 +147,11 @@ button.nv-y:hover:not(:disabled) { background: transparent; text-decoration: und
 .nv-ch-pick input { width: calc(84px * var(--fs)); padding: 0 8px; font-variant-numeric: tabular-nums; font-size: var(--body); }
 .nv-ch-pick button { font-size: var(--small); padding: 0 10px; }
 .nv-ch-span { font: var(--body) / 1.5 var(--serif); margin-bottom: 8px; }
-.nv-ch-nums { display: grid; grid-template-columns: repeat(auto-fit, minmax(92px, 1fr)); gap: 8px; margin: 0 0 10px; }
-.nv-ch-num { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; min-width: 0; }
-.nv-ch-num dt { font-size: var(--label); color: var(--grey); }
-.nv-ch-num dd { margin: 0; display: grid; }
+.nv-ch-nums { margin: 0 0 10px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 2px 12px; }
+.nv-ch-num { display: grid; grid-template-columns: calc(96px * var(--fs)) 1fr; align-items: baseline; gap: 8px; padding: 6px 0; border-bottom: 1px solid var(--line); }
+.nv-ch-num:last-child { border-bottom: 0; }
+.nv-ch-num dt { font-size: var(--small); color: var(--grey); }
+.nv-ch-num dd { margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 10px; }
 .nv-ch-num b { font: 600 calc(20px * var(--fs)) / 1.25 var(--serif); font-variant-numeric: tabular-nums lining-nums; }
 .nv-ch-num span { font-size: var(--label); color: var(--grey); line-height: 1.35; }
 .nv-ch-lists { margin: 0; }
@@ -169,8 +170,7 @@ button.nv-y:hover:not(:disabled) { background: transparent; text-decoration: und
 .nv-chart-tick { font: 12.5px var(--sans); fill: var(--grey); font-variant-numeric: tabular-nums; }
 .nv-chart-now { stroke: var(--ink); stroke-width: 1.5; }
 .nv-chart-hover { stroke: var(--grey); stroke-width: 1; stroke-dasharray: 3 3; }
-.nv-chart-note { font-size: var(--label); color: var(--grey); display: flex; align-items: center; gap: 7px; }
-.nv-chart-key { width: 2px; height: 13px; background: var(--ink); flex: none; }
+.nv-chart-note { font-size: var(--label); color: var(--grey); }
 
 /* The entry drawer: over the side column, under the bar. */
 .nv-drawer {
@@ -196,6 +196,8 @@ button.nv-y:hover:not(:disabled) { background: transparent; text-decoration: und
 .nv-facts > div:last-child { border-bottom: 0; }
 .nv-facts dt { color: var(--grey); font-size: var(--small); line-height: 1.6; }
 .nv-facts dd { margin: 0; font: var(--body) / 1.5 var(--serif); }
+.nv-facts dd small { font: var(--label) / 1.4 var(--sans); color: var(--grey); }
+.nv-toggle.on, .nv-toggle.on:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: #fff8ea; font-weight: 600; }
 .nv-facts dd::first-letter { text-transform: uppercase; }
 .nv-more { margin-top: 10px; font-size: var(--small); }
 

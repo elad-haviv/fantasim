@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { eventParts, type History } from '@fantasim/sim';
-import { CATEGORY, categoryOf, idsOf, rowForYear, type Row } from './model';
+import type { History } from '@fantasim/sim';
+import { eventPartsOf, CATEGORY, categoryOf, idsOf, rowForYear, type Row } from './model';
 
 /** A name in a sentence: opens the entry. It wraps like the words round it. */
 export function Name({ id, children, onOpen, followed }: { id: string; children: ReactNode; onOpen: (id: string) => void; followed?: boolean }) {
@@ -270,7 +270,7 @@ export function Chronicle(p: ChronicleProps) {
             {cat.one}
           </span>
           <p>
-            <Sentence parts={eventParts(h, ev)} onOpen={p.onOpen} followed={p.followed} />
+            <Sentence parts={eventPartsOf(h, ev)} onOpen={p.onOpen} followed={p.followed} />
             {ev.first && <span className="nv-first">A first</span>}
             {ev.cell >= 0 && (
               <button type="button" className="nv-where" onClick={() => p.onShowOnMap(ev.cell, ev.ids[0])} title="Show where this happened on the map">

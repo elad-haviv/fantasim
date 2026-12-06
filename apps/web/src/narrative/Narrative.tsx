@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
-import { eventParts, nameOf, viewAt, type History } from '@fantasim/sim';
+import { memo, useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as RPointerEvent } from 'react';
+import { nameOf, viewAt, type History } from '@fantasim/sim';
 import type { Terrain } from '@fantasim/terrain';
 import { StatsChart } from './Chart';
 import { Chronicle, Name, Sentence } from './Chronicle';
 import { Drawer } from './Drawer';
 import { Spine } from './Spine';
 import {
-  CATEGORIES, EventIndex, KIND_LABEL, ZOOMS, buildRows, castAt, categoryOf, cellOf, describe, filterEvents, kindOf, lifespan, short, whatChanged, whole,
+  eventPartsOf, CATEGORIES, EventIndex, KIND_LABEL, ZOOMS, buildRows, castAt, categoryOf, cellOf, describe, filterEvents, kindOf, lifespan, short, whatChanged, whole,
   type CategoryId, type Change, type Zoom,
 } from './model';
 import './narrative.css';
@@ -116,7 +116,9 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
   );
   const rows = useMemo(() => buildRows(h.events, picked, prefs.zoom), [h.events, picked, prefs.zoom]);
   const rowsKey = `${[...cats].sort().join(',')}|${query}|${focus}|${prefs.zoom}|${prefs.noSpoilers ? 1 : 0}`;
-  const view = useMemo(() => viewAt(h, year), [h, year, h.year < year ? h.year : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The view of the year feeds the cast, the threads and the drawer. It may lag a quick scroll by a frame or two; the chronicle never waits for it.
+  const slowYear = useDeferredValue(year);
+  const view = useMemo(() => viewAt(h, slowYear), [h, slowYear, h.year < slowYear ? h.year : 0]); // eslint-disable-line react-hooks/exhaustive-deps
   const cast = useMemo(() => castAt(view), [view]);
   const catCounts = useMemo(() => {
     const out: Partial<Record<CategoryId, number>> = {};
@@ -241,8 +243,8 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
               </button>
             ))}
           </div>
-          <button type="button" onClick={() => set({ sideOpen: !prefs.sideOpen })} aria-pressed={prefs.sideOpen} title="Show or fold the side column (])">
-            {prefs.sideOpen ? 'Fold side' : 'Show side'}
+          <button type="button" className={prefs.sideOpen ? 'nv-toggle on' : 'nv-toggle'} onClick={() => set({ sideOpen: !prefs.sideOpen })} aria-pressed={prefs.sideOpen} title="Show or fold the side column (])">
+            Side
           </button>
         </div>
         <div className="nv-bar-row nv-kinds" role="group" aria-label="Kinds of entry to list">
@@ -415,7 +417,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
                               <button type="button" className="nv-y" onClick={() => onYear(h.events[latest].year)} title={`Go to year ${h.events[latest].year}`}>
                                 {h.events[latest].year}
                               </button>{' '}
-                              <Sentence parts={eventParts(h, h.events[latest])} onOpen={openEntry} />
+                              <Sentence parts={eventPartsOf(h, h.events[latest])} onOpen={openEntry} />
                             </p>
                           ) : (
                             <p className="nv-thread-last quiet">Not in the chronicle by year {year}.</p>
@@ -434,7 +436,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
                   </ul>
                 )}
               </section>
-              <WhatChanged history={h} year={year} upTo={upTo} onOpen={openEntry} onYear={onYear} />
+              <WhatChanged history={h} year={slowYear} upTo={upTo === null ? null : slowYear} grown={h.year} onOpen={openEntry} onYear={onYear} />
               <section>
                 <header>
                   <h3>Over time</h3>
@@ -471,7 +473,8 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
 
 const LIST_CAP = 10;
 
-function WhatChanged({ history: h, year, upTo, onOpen, onYear }: { history: History; year: number; upTo: number | null; onOpen: (id: string) => void; onYear: (y: number) => void }) {
+/** `grown` is how far the history has run: the history object itself may be the same one, grown in place. */
+const WhatChanged = memo(function WhatChanged({ history: h, year, upTo, onOpen, onYear }: { history: History; year: number; upTo: number | null; grown: number; onOpen: (id: string) => void; onYear: (y: number) => void }) {
   /** Null follows the reading: "to" is the current year, "from" a century before it. */
   const [fromIn, setFrom] = useState<number | null>(null);
   const [toIn, setTo] = useState<number | null>(null);
@@ -584,7 +587,7 @@ function WhatChanged({ history: h, year, upTo, onOpen, onYear }: { history: Hist
                       {h.events[i].year}
                     </button>
                     <span>
-                      <Sentence parts={eventParts(h, h.events[i])} onOpen={onOpen} />
+                      <Sentence parts={eventPartsOf(h, h.events[i])} onOpen={onOpen} />
                     </span>
                   </li>
                 ))}
@@ -595,4 +598,4 @@ function WhatChanged({ history: h, year, upTo, onOpen, onYear }: { history: Hist
       )}
     </section>
   );
-}
+});
