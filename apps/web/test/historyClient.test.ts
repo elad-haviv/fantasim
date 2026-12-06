@@ -107,4 +107,33 @@ describe('history client', () => {
     expect(r.got).toEqual([]);
     expect(r.posted).toHaveLength(3);
   });
+
+  it('answers every year asked for with viewAt, without moving the year on show', async () => {
+    const r = rig();
+    r.client.start(r.terrain, sim, 'a');
+    r.client.view(10);
+    const a = r.client.viewAt(20), b = r.client.viewAt(30);
+    const [shown, first, second] = r.views();
+    expect([shown.year, first.year, second.year]).toEqual([10, 20, 30]);
+    r.say({ type: 'view', job: 1, req: second.req, view: r.view(30) });
+    r.say({ type: 'view', job: 1, req: first.req, view: r.view(20) });
+    expect((await a).year).toBe(20);
+    expect((await b).year).toBe(30);
+    expect(r.got).toEqual([]);
+    r.say({ type: 'view', job: 1, req: shown.req, view: r.view(10) });
+    expect(r.got).toEqual(['view 10 a']);
+  });
+
+  it('rejects viewAt when there is no history or it goes away', async () => {
+    const r = rig();
+    await expect(r.client.viewAt(5)).rejects.toThrow();
+    r.client.start(r.terrain, sim, 'a');
+    const lost = r.client.viewAt(5);
+    r.client.drop();
+    await expect(lost).rejects.toThrow();
+    r.client.start(r.terrain, sim, 'b');
+    const again = r.client.viewAt(6);
+    r.client.start(r.terrain, sim, 'c');
+    await expect(again).rejects.toThrow();
+  });
 });

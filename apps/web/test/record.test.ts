@@ -211,3 +211,53 @@ describe('file names', () => {
     expect(long.endsWith('-years-0-1000.webm')).toBe(true);
   });
 });
+
+describe('GIF frames', () => {
+  const px = (...c: number[][]) => new Uint8ClampedArray(c.flatMap((v) => [...v, 255]));
+  it('finds the nearest colour and remembers it', async () => {
+    const { PaletteMap } = await import('../src/record/gifFrames');
+    const map = new PaletteMap([[0, 0, 0], [255, 255, 255], [200, 30, 30]]);
+    expect(map.nearest(10, 10, 10)).toBe(0);
+    expect(map.nearest(250, 240, 250)).toBe(1);
+    expect(map.nearest(190, 40, 40)).toBe(2);
+    expect(map.nearest(190, 40, 40)).toBe(2);
+  });
+
+  it('keeps the pixels that did not change and indexes the rest', async () => {
+    const { CLEAR, PaletteMap, indexFrame } = await import('../src/record/gifFrames');
+    const map = new PaletteMap([[0, 0, 0], [255, 255, 255]]);
+    const a = px([0, 0, 0], [255, 255, 255], [0, 0, 0], [255, 255, 255]);
+    const b = px([0, 0, 0], [0, 0, 0], [255, 255, 255], [255, 255, 255]);
+    const out = new Uint8Array(4);
+    expect(indexFrame(a, 2, 2, map, false, null, out)).toBe(0);
+    expect([...out]).toEqual([0, 1, 0, 1]);
+    expect(indexFrame(b, 2, 2, map, false, a, out)).toBe(2);
+    expect([...out]).toEqual([CLEAR, 0, 1, CLEAR]);
+  });
+
+  it('dithers a mid grey into a pattern of both colours, the same every time', async () => {
+    const { BAYER, PaletteMap, indexFrame } = await import('../src/record/gifFrames');
+    // Every threshold once, evenly spread about zero.
+    expect(new Set(BAYER).size).toBe(64);
+    expect([...BAYER].reduce((s, v) => s + v, 0)).toBeCloseTo(0);
+    const map = new PaletteMap([[96, 96, 96], [160, 160, 160]]);
+    const grey = new Uint8ClampedArray(64 * 4).fill(128);
+    const flat = new Uint8Array(64), dotted = new Uint8Array(64), again = new Uint8Array(64);
+    indexFrame(grey, 8, 8, map, false, null, flat);
+    indexFrame(grey, 8, 8, map, true, null, dotted);
+    indexFrame(grey, 8, 8, map, true, null, again);
+    expect(new Set(flat).size).toBe(1);
+    expect(new Set(dotted).size).toBe(2);
+    expect([...again]).toEqual([...dotted]);
+  });
+
+  it('samples pixels across a frame and fills a palette to 256 slots', async () => {
+    const { fullPalette, samplePixels } = await import('../src/record/gifFrames');
+    const big = new Uint8ClampedArray(1000 * 4).fill(7);
+    const s = samplePixels(big, 100);
+    expect(s.length / 4).toBeGreaterThanOrEqual(90);
+    expect(s.length / 4).toBeLessThanOrEqual(120);
+    expect(s[3]).toBe(255);
+    expect(fullPalette([[1, 2, 3]]).length).toBe(256);
+  });
+});

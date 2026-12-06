@@ -12,6 +12,7 @@ import { rotatePoints, setPoints } from './marks/move';
 import type { YearView } from '@fantasim/sim';
 import { DATA_W, dataHeight } from './history/cellData';
 import { EMPTY_HISTORY_SCENE, drawHistory, historyAt, type HistoryScene } from './history/drawHistory';
+import type { FrameHost, FrameSpec } from './record/frame';
 
 export interface HoverInfo {
   lon: number;
@@ -76,9 +77,15 @@ export interface MapProps {
   onThumbs: (thumbs: ImageData[]) => void;
   onFps: (fps: number) => void;
   onError: (message: string) => void;
+  /** The map's renderer and drawing code, lent to a recording: given once the map can draw, and null when it goes. */
+  onRecorder?: (host: FrameHost | null) => void;
 }
 
 const PAD = { l: 16, r: 16, t: 64, b: 16 };
+/** A recorded frame has no toolbar over it: the map sits in the middle. */
+const FRAME_PAD = { l: 12, r: 12, t: 12, b: 12 };
+/** The page behind the map, as the stylesheet paints it: the middle and the rim of a soft glow. */
+const BACKDROP: Record<MapStyle, [string, string]> = { atlas: ['#efe6d0', '#dccfb1'], satellite: ['#111a2b', '#04060c'] };
 /** Inks for the lines drawn over the map. Dark on parchment; pale on the satellite picture, where dark lines sink into the land. */
 const INKS: Record<MapStyle, { river: string; mesh: string }> = {
   atlas: { river: 'rgba(52, 86, 112, 0.9)', mesh: 'rgba(56, 42, 28, 0.38)' },
@@ -226,6 +233,7 @@ export function MapView(props: MapProps) {
       e.preventDefault();
       cancelAnimationFrame(raf);
       renderer.current = null;
+      live.current.onRecorder?.(null);
       live.current.onError('The graphics driver stopped drawing the map. Reloading the page usually brings it back.');
     };
     glc.addEventListener('webglcontextlost', lost);
@@ -241,6 +249,82 @@ export function MapView(props: MapProps) {
     /** While the map moves, the cell mesh is thinned by this much to keep the frame rate. 1 is every edge. */
     let meshThin = 1;
     let lastDt = 0;
+    /** A recording has the renderer: the live map waits. */
+    let held = false;
+
+    /**
+     * One frame of a recording, drawn by the same code as the live map: the terrain by the renderer at full quality
+     * into its own canvas, sized to the frame, then copied to `target` with the rivers, the year's places and the
+     * marks inked over it. The live canvas is resized for it; the loop below puts it back when the recording lets go.
+     */
+    const drawFrame = (spec: FrameSpec, target: HTMLCanvasElement) => {
+      const gl = glc.getContext('webgl2');
+      if (!held || !built || !gl || gl.isContextLost()) throw new Error('The map cannot be drawn just now.');
+      const p = live.current;
+      const { size } = spec;
+      R.resize(size.cssWidth, size.cssHeight, size.scale);
+      const F = makeFrame(spec.view, size.cssWidth, size.cssHeight, FRAME_PAD);
+      if (p.terrain && p.terrain !== cellsShown) {
+        R.setCells(p.terrain.raster.w, p.terrain.raster.h, p.terrain.raster.data);
+        R.setCellIds(p.terrain.raster.iw, p.terrain.raster.ih, p.terrain.raster.ids);
+        cellsShown = p.terrain;
+      }
+      const hist = p.terrain ? spec.history : null;
+      const cells = hist ? hist.cells : null;
+      if (cells && cells !== dataShown) {
+        R.setCellData(DATA_W, dataHeight(p.terrain!.mesh.n), cells);
+        dataShown = cells;
+      }
+      const cellOverlay = spec.overlay === 'territory' || spec.overlay === 'cellsLand' || spec.overlay === 'cellsAll';
+      const overlay = (cellOverlay && !cells) || (spec.overlay === 'biome' && !p.terrain) ? 'none' : spec.overlay;
+      R.setStack(p.packed);
+      R.draw(F, { style: spec.style, clouds: spec.clouds, overlay, overlayAlpha: spec.overlayAlpha, graticule: spec.graticule, contours: spec.contours, sharp: true });
+
+      if (target.width !== size.width || target.height !== size.height) {
+        target.width = size.width;
+        target.height = size.height;
+      }
+      const c = target.getContext('2d')!;
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.globalAlpha = 1;
+      c.globalCompositeOperation = 'source-over';
+      // The page behind the map: the same soft glow the stylesheet gives the stage.
+      const [mid, rim] = BACKDROP[spec.style];
+      c.fillStyle = rim;
+      c.fillRect(0, 0, size.width, size.height);
+      c.save();
+      c.translate(size.width * 0.5, size.height * 0.45);
+      c.scale(size.width * 0.5, size.height * 0.55);
+      const glow = c.createRadialGradient(0, 0, 0, 0, 0, Math.SQRT2 * 0.85);
+      glow.addColorStop(0, mid);
+      glow.addColorStop(1, rim);
+      c.fillStyle = glow;
+      c.fillRect(-1, -1, 2, 2.2);
+      c.restore();
+      c.drawImage(glc, 0, 0, size.width, size.height);
+      c.setTransform(size.scale, 0, 0, size.scale, 0, 0);
+      c.save();
+      if (p.terrain && spec.rivers) drawRivers(c, F, p.terrain, spec.view.zoom, INKS[spec.style].river);
+      if (hist && hist.places) drawHistory(c, F, hist.view, { zoom: spec.view.zoom, style: spec.style, selected: null, hover: null, routes: hist.routes, names: true });
+      if (spec.marks.length) drawMarks(c, F, { items: spec.marks, selected: null, vertex: null, draft: null, cursor: null, zoom: spec.view.zoom, style: spec.style });
+      c.restore();
+      c.setLineDash([]);
+      spec.decorate?.(c, size.cssWidth, size.cssHeight);
+    };
+    const host: FrameHost = {
+      hold: () => {
+        held = true;
+        return () => {
+          if (!held) return;
+          held = false;
+          // The live map again: its own size, and this year's colours for the cells sent afresh.
+          dataShown = null;
+          dirty.current = true;
+        };
+      },
+      draw: drawFrame,
+      screen: () => (el.clientWidth >= 2 && el.clientHeight >= 2 ? { width: el.clientWidth, height: el.clientHeight, dpr: Math.min(window.devicePixelRatio || 1, 2) } : null),
+    };
 
     const loop = (now: number) => {
       raf = requestAnimationFrame(loop);
@@ -257,7 +341,9 @@ export function MapView(props: MapProps) {
         renderer.current = R;
         setPreparing(false);
         R.onLoad();
+        live.current.onRecorder?.(host);
       }
+      if (held) return;
       const moving = now - lastTouch.current < 180;
       if (wasMoving && !moving) dirty.current = true; // settle: one sharp frame
       if (moving && wasMoving && prev) {
@@ -346,6 +432,7 @@ export function MapView(props: MapProps) {
       ro.disconnect();
       glc.removeEventListener('webglcontextlost', lost);
       renderer.current = null;
+      live.current.onRecorder?.(null);
     };
   }, []);
 
