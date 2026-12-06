@@ -269,6 +269,11 @@ describe('fixes that came with generator terrain-2', () => {
       expect(e).toBeLessThanOrEqual(1);
     }
     expect(elevation(P, 1)).toBe(0);
+    // The height itself never passes 1, grain included, so at sea level 1 nothing is land however finely it is sampled.
+    const full = packStack({ ...newBody('Continents', 7341), sea: 1, stack: [makeLayer({ type: 'fbm', op: 1, scale: 64, oct: 10, offset: 1, contrast: 4 })] });
+    let top = 0;
+    for (let t = 0; t < 300; t++) top = Math.max(top, rawHeight(full, ...goldenPoint(t), 0.0005));
+    expect(top).toBe(1);
     // An ordinary sea level is untouched by the guard.
     const Q = packStack({ ...newBody('Continents', 7341), sea: 0.5, curve: 1 });
     expect(elevation(Q, 0.75)).toBeCloseTo(0.5, 12);
@@ -420,7 +425,8 @@ describe('distorters', () => {
     expect(rawHeight(packStack(bodyOf([push({ op: 0 }), step])), ...here, PX)).toBe(stepAt(here));
   });
   it('can bend only the next layer', () => {
-    const add = makeLayer({ type: 'linear', gLon: 0, gLat: 90, blend: 'add', op: 0.2 });
+    // Taken away rather than added: the step is already at the top, and a height never passes 1.
+    const add = makeLayer({ type: 'linear', gLon: 0, gLat: 90, blend: 'subtract', op: 0.2 });
     const one = (p: [number, number, number]) => rawHeight(packStack(bodyOf([add])), ...p, PX) - 0.5;
     const next = rawHeight(packStack(bodyOf([push({ reach: 'next' }), step, add])), ...here, PX);
     expect(next).toBeCloseTo(stepAt(pushed(0.5)) + one(here), 10);

@@ -226,7 +226,8 @@ export function rawHeight(P: PackedStack, x: number, y: number, z: number, px: n
     if (op > shaped) shaped = op;
   }
   if (shaped > 0) h += Math.min(1, shaped * 10) * 0.022 * fb(x * 40 + 3, y * 40 + 3, z * 40 + 3, 9, 0.55, 2, ((P.seed | 0) + 501) >>> 0, 40 * px, 0);
-  return h;
+  // Never above 1, so that a sea level of 1 covers everything, grain and all, on the map as in the cells.
+  return Math.min(h, 1);
 }
 
 /** Elevation relative to the sea: -1 (deepest) .. 0 (shore) .. 1 (highest). */

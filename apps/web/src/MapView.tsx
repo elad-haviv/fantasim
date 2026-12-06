@@ -113,9 +113,9 @@ let meshBuf: { n: number; sx: Float32Array; sy: Float32Array; ok: Uint8Array } |
 
 /**
  * The cell mesh, edge by edge. Only edges on screen are drawn. `thin` above 1 draws the edges of one cell in every
- * `thin`: a lighter picture for a frame that has to be quick.
+ * `thin`: a lighter picture for a frame that has to be quick. Gives back how many edges it drew.
  */
-function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: string, thin = 1) {
+function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: string, thin = 1): number {
   const { tris, xyz, n } = T.mesh;
   if (!meshBuf || meshBuf.n !== n) meshBuf = { n, sx: new Float32Array(n), sy: new Float32Array(n), ok: new Uint8Array(n) };
   const { sx, sy, ok } = meshBuf;
@@ -132,16 +132,20 @@ function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: stri
   ctx.beginPath();
   ctx.lineWidth = 0.6;
   ctx.strokeStyle = ink;
+  let drawn = 0;
   for (let t = 0; t < tris.length; t += 3)
     for (let k = 0; k < 3; k++) {
       const a = tris[t + k], b = tris[t + ((k + 1) % 3)];
       if (a > b || !ok[a] || !ok[b]) continue; // each edge once
-      if (thin > 1 && a % thin) continue;
+      // Scattered evenly: the cells are numbered along a spiral, so every `thin`th one would draw as stripes.
+      if (thin > 1 && (Math.imul(a, 0x9e3779b1) >>> 16) % thin) continue;
       if (Math.abs(sx[a] - sx[b]) + Math.abs(sy[a] - sy[b]) > jump) continue;
       ctx.moveTo(sx[a], sy[a]);
       ctx.lineTo(sx[b], sy[b]);
+      drawn++;
     }
   ctx.stroke();
+  return drawn;
 }
 
 type Press =
@@ -268,10 +272,12 @@ export function MapView(props: MapProps) {
           // The mesh stays on while the map moves. If drawing every edge would cost the frame rate, fewer are drawn
           // until the map rests.
           const t0 = performance.now();
-          drawMesh(ctx, F, p.terrain, INKS[p.style].mesh, moving ? meshThin : 1);
+          const drawn = drawMesh(ctx, F, p.terrain, INKS[p.style].mesh, moving ? meshThin : 1);
           const ms = performance.now() - t0;
+          // The browser may paint the lines after this returns, so a slow frame with many lines on it counts too,
+          // once drawing fewer pixels has not been enough. A few thousand lines are never what makes a frame slow.
           if (!moving) meshThin = 1;
-          else if (ms > 6 || (lastDt > 34 && quality <= 0.36)) meshThin = Math.min(8, meshThin * 2);
+          else if (ms > 6 || (drawn > 12000 && lastDt > 34 && quality <= 0.36)) meshThin = Math.min(8, meshThin * 2);
           else if (ms * 2 < 4 && lastDt < 20 && meshThin > 1) meshThin /= 2;
         }
       }

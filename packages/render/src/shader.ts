@@ -69,13 +69,14 @@ float blendH(int b,float h,float v,float op){float u=v*.5+.5;
  return mix(h,clamp(h/max(u,.05),0.,1.),op);}
 // q is where the layers from here on are read; o is one more push that only the very next layer gets.
 // any is the most a shaping layer got through here: with none the planet is a smooth ball, without the fine grain.
+// The height never passes 1, so a sea level of 1 covers everything, grain and all.
 float height(vec3 p,float px){float h=.5,any=0.;vec3 q=p,o=vec3(0.);bool once=false;
  for(int i=0;i<uN;i++){vec3 r=q;if(once){r=normalize(q+o);once=false;}
   int role=int(uD[i].x);if(role==2)continue;float op=uA[i].z;if(op<=0.)continue;vec4 pr=probe(i,r,h,px,role==1,true);op*=pr.x;
   if(role==1){vec3 d=op*BEND*pr.yzw;if((int(uD[i].z)&2)==2){o=d;once=true;}else q=normalize(q+d);continue;}
   h=blendH(int(uA[i].y),h,pr.w,op);any=max(any,op);}
  if(any>0.)h+=min(1.,any*10.)*.022*fb(p*40.+3.,9,.55,2.,uint(uSeed)+501u,40.*px,0);
- return h;}
+ return min(h,1.);}
 // A colour layer's colour at a point; alpha is how much of the point it covers before its opacity.
 vec4 layerC(int i,vec3 r,float pat,float e,float t,float m){int by=int(uK1[i].w);
  if(by==6)return img(int(uD[i].w),r);
@@ -202,7 +203,8 @@ void main(){
  if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3*rim);}
  // coastline: one crisp ink line at any zoom, because it is the zero-crossing of the height function itself
  // In the satellite style it is a faint dark blue edge, and cloud hides it.
- float coast=(1.-smoothstep(.3,1.5,abs(c)/fw))*rim;col=sat?mix(col,vec3(.03,.10,.20),coast*.35*(1.-cloud)):mix(col,ink,coast*.92);
+ // A sea level of 1 leaves no land (the height never passes 1), so there is no coast to ink where the land just touches it.
+ float coast=(1.-smoothstep(.3,1.5,abs(c)/fw))*rim*step(uSea,.99999);col=sat?mix(col,vec3(.03,.10,.20),coast*.35*(1.-cloud)):mix(col,ink,coast*.92);
  // The grid is dark ink on parchment and pale on the satellite picture, where dark lines vanish into the sea.
  // A line every 15 degrees. How wide a pixel is in longitude comes from the slope of p, not of the longitude itself,
  // which jumps at the 180th meridian and spins at the poles: so no line is lost there. Towards a pole the meridians
