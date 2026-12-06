@@ -92,12 +92,15 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .map:active { cursor: grabbing; }
 .map canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .map-ink { pointer-events: none; }
+/* The satellite style sits in dark space. */
+.map.sat { background: radial-gradient(ellipse at 50% 45%, #111a2b, #04060c 85%); }
 
 .toolbar { position: absolute; top: 12px; left: 12px; right: 12px; display: flex; flex-wrap: wrap; gap: 8px; align-items: center; pointer-events: none; }
 .toolbar > * { pointer-events: auto; }
 .toolbar .check { display: inline-flex; align-items: center; gap: 6px; min-height: 34px; padding: 0 10px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--card); font-size: 14.5px; cursor: pointer; }
 .toolbar .alpha { width: 96px; }
 .panel-toggle { font-size: 14.5px; }
+.toolbar .shape { font-size: 14.5px; padding-left: 8px; cursor: pointer; }
 
 .legend { position: absolute; left: 12px; bottom: 12px; width: 232px; max-height: calc(100% - 90px); overflow: auto; background: rgba(255, 253, 247, 0.95); border: 1px solid var(--line-2); border-radius: 8px; padding: 10px 12px; font-size: 13.5px; }
 .legend h3 { font-size: 16px; margin-bottom: 6px; }

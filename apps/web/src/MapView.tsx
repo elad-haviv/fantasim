@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import type { PackedStack } from '@fantasim/core';
 import {
-  MapRenderer, makeFrame, panView, projectXYZ, unprojectXYZ, zoomView, type Frame, type Overlay, type View,
+  MapRenderer, makeFrame, panView, projectXYZ, unprojectXYZ, zoomView, type Frame, type MapStyle, type Overlay, type View,
 } from '@fantasim/render';
 import { BIOMES, nearestCell, type Terrain } from '@fantasim/terrain';
 
@@ -18,6 +18,8 @@ export interface MapProps {
   terrain: Terrain | null;
   view: View;
   onView: (v: View) => void;
+  style: MapStyle;
+  clouds: boolean;
   overlay: Overlay;
   overlayAlpha: number;
   graticule: boolean;
@@ -31,16 +33,26 @@ export interface MapProps {
 }
 
 const PAD = { l: 16, r: 16, t: 64, b: 16 };
-const INK_BLUE = 'rgba(52, 86, 112, 0.9)';
+/** Inks for the lines drawn over the map. Dark on parchment; pale on the satellite picture, where dark lines sink into the land. */
+const INKS: Record<MapStyle, { river: string; mesh: string }> = {
+  atlas: { river: 'rgba(52, 86, 112, 0.9)', mesh: 'rgba(56, 42, 28, 0.38)' },
+  satellite: { river: 'rgba(126, 196, 232, 0.95)', mesh: 'rgba(255, 255, 255, 0.32)' },
+};
 
-function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: number) {
+/**
+ * A line segment longer than this on screen has wrapped round the edge of the map and is not drawn.
+ * It is measured against the map, not the window, so it still works when the whole map is small on screen.
+ */
+const riverJump = (F: Frame) => Math.max(40, Math.min(Math.max(F.w, F.h) * 0.25, F.k * 0.6));
+
+function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: number, ink: string) {
   const R = T.rivers;
   const grow = Math.min(1 + Math.log2(Math.max(zoom, 1)) * 0.3, 2.4);
   const widths = [0.75 * grow, 1.25 * grow, 2 * grow];
-  const jump = Math.max(F.w, F.h) * 0.25; // a segment this long has wrapped round the edge of a flat map
+  const jump = riverJump(F);
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
-  ctx.strokeStyle = INK_BLUE;
+  ctx.strokeStyle = ink;
   for (let cls = 0; cls < 3; cls++) {
     ctx.beginPath();
     ctx.lineWidth = widths[cls];
@@ -69,7 +81,7 @@ function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: n
   }
 }
 
-function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain) {
+function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: string) {
   const { tris, xyz, n } = T.mesh;
   const sx = new Float32Array(n), sy = new Float32Array(n);
   const ok = new Uint8Array(n);
@@ -81,10 +93,10 @@ function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain) {
       ok[i] = 1;
     }
   }
-  const jump = Math.max(F.w, F.h) * 0.25;
+  const jump = riverJump(F);
   ctx.beginPath();
   ctx.lineWidth = 0.6;
-  ctx.strokeStyle = 'rgba(56, 42, 28, 0.38)';
+  ctx.strokeStyle = ink;
   for (let t = 0; t < tris.length; t += 3)
     for (let k = 0; k < 3; k++) {
       const a = tris[t + k], b = tris[t + ((k + 1) % 3)];
@@ -161,7 +173,7 @@ export function MapView(props: MapProps) {
         cellsShown = p.terrain;
       }
       R.setStack(p.packed);
-      R.draw(F, { overlay: p.overlay, overlayAlpha: p.overlayAlpha, graticule: p.graticule, contours: p.contours, sharp: !moving });
+      R.draw(F, { style: p.style, clouds: p.clouds, overlay: p.overlay, overlayAlpha: p.overlayAlpha, graticule: p.graticule, contours: p.contours, sharp: !moving });
 
       if (ink.width !== Math.round(w * dpr) || ink.height !== Math.round(h * dpr)) {
         ink.width = Math.round(w * dpr);
@@ -170,8 +182,8 @@ export function MapView(props: MapProps) {
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       ctx.clearRect(0, 0, w, h);
       if (p.terrain) {
-        if (p.rivers) drawRivers(ctx, F, p.terrain, p.view.zoom);
-        if (p.mesh && !moving) drawMesh(ctx, F, p.terrain);
+        if (p.rivers) drawRivers(ctx, F, p.terrain, p.view.zoom, INKS[p.style].river);
+        if (p.mesh && !moving) drawMesh(ctx, F, p.terrain, INKS[p.style].mesh);
       }
     };
     raf = requestAnimationFrame(loop);
@@ -221,7 +233,7 @@ export function MapView(props: MapProps) {
   return (
     <div
       ref={wrap}
-      className={'map' + (drag.current ? ' dragging' : '')}
+      className={'map' + (props.style === 'satellite' ? ' sat' : '') + (drag.current ? ' dragging' : '')}
       onPointerDown={(e) => {
         if (e.button !== 0) return;
         (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);

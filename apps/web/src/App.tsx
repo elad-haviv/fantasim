@@ -3,8 +3,8 @@ import {
   APP_VERSION, GENERATOR_VERSION, WorldFileError, generatorChanged, newWorld, packStack, parseWorld, rerollSeed,
   type Body, type WorldFile,
 } from '@fantasim/core';
-import type { Overlay, View } from '@fantasim/render';
-import { zoomView } from '@fantasim/render';
+import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
+import { PROJECTIONS, nextProjection, zoomView } from '@fantasim/render';
 import { BIOMES, type Terrain } from '@fantasim/terrain';
 import { MapView, type HoverInfo } from './MapView';
 import { PlanetPanel } from './panels/PlanetPanel';
@@ -15,6 +15,9 @@ import { TerrainClient } from './terrainClient';
 
 interface Prefs {
   view: View;
+  /** How the map is painted. A preference of this browser, not part of the world file. */
+  mapStyle: MapStyle;
+  clouds: boolean;
   overlay: Overlay;
   overlayAlpha: number;
   graticule: boolean;
@@ -28,6 +31,8 @@ interface Prefs {
 
 const DEFAULT_PREFS: Prefs = {
   view: { lon: 0, lat: 0.25, zoom: 1, proj: 'globe' },
+  mapStyle: 'atlas',
+  clouds: true,
   overlay: 'none',
   overlayAlpha: 0.75,
   graticule: false,
@@ -40,7 +45,7 @@ const DEFAULT_PREFS: Prefs = {
 };
 
 const OVERLAYS: { value: Overlay; label: string }[] = [
-  { value: 'none', label: 'Atlas' },
+  { value: 'none', label: 'No overlay' },
   { value: 'height', label: 'Height' },
   { value: 'biome', label: 'Biomes' },
   { value: 'water', label: 'Water' },
@@ -52,7 +57,8 @@ const KEYS: [string, string][] = [
   ['Double-click', 'Centre and zoom in'],
   ['Arrows', 'Move the map'],
   ['+  −', 'Zoom'],
-  ['G', 'Switch between globe and flat map'],
+  ['G', 'Next map shape'],
+  ['S', 'Switch between atlas and satellite style'],
   ['O', 'Next overlay'],
   ['R', 'Reroll the planet'],
   ['[', 'Hide or show the settings'],
@@ -240,7 +246,8 @@ export function App() {
       }
       if (typing) return;
       const step = 0.35 / p.view.zoom;
-      if (k === 'g') setPrefs({ view: { ...p.view, proj: p.view.proj === 'globe' ? 'flat' : 'globe' } });
+      if (k === 'g') setPrefs({ view: { ...p.view, proj: nextProjection(p.view.proj) } });
+      else if (k === 's') setPrefs({ mapStyle: p.mapStyle === 'satellite' ? 'atlas' : 'satellite' });
       else if (k === 'o') setPrefs({ overlay: OVERLAYS[(OVERLAYS.findIndex((o) => o.value === p.overlay) + 1) % OVERLAYS.length].value });
       else if (k === 'r') reroll();
       else if (e.key === '[') setPrefs({ panel: !p.panel });
@@ -348,6 +355,8 @@ export function App() {
               terrain={terrain}
               view={prefs.view}
               onView={onView}
+              style={prefs.mapStyle}
+              clouds={prefs.clouds}
               overlay={prefs.overlay}
               overlayAlpha={prefs.overlayAlpha}
               graticule={prefs.graticule}
@@ -365,14 +374,30 @@ export function App() {
             <button type="button" className="panel-toggle" onClick={() => setPrefs({ panel: !prefs.panel })} title="Hide or show the settings ([)" aria-pressed={prefs.panel}>
               {prefs.panel ? '‹ Settings' : 'Settings ›'}
             </button>
-            <Segmented
-              label="Map shape"
+            <select
+              className="shape"
+              aria-label="Map shape"
+              title="Map shape (G for the next)"
               value={prefs.view.proj}
+              onChange={(e) => {
+                setPrefs({ view: { ...prefs.view, proj: e.target.value as Projection } });
+                e.target.blur(); // so the map keys work again straight away
+              }}
+            >
+              {PROJECTIONS.map((p) => (
+                <option key={p.value} value={p.value}>
+                  {p.label}
+                </option>
+              ))}
+            </select>
+            <Segmented
+              label="Map style"
+              value={prefs.mapStyle}
               options={[
-                { value: 'globe', label: 'Globe', title: 'Globe (G)' },
-                { value: 'flat', label: 'Flat map', title: 'Flat map (G)' },
+                { value: 'atlas', label: 'Atlas', title: 'Parchment atlas style (S)' },
+                { value: 'satellite', label: 'Satellite', title: 'Realistic colours, as seen from orbit (S)' },
               ]}
-              onChange={(proj) => setPrefs({ view: { ...prefs.view, proj } })}
+              onChange={(mapStyle) => setPrefs({ mapStyle })}
             />
             <Segmented label="Overlay" value={prefs.overlay} options={OVERLAYS.map((o) => ({ ...o, title: o.label + ' (O for the next)' }))} onChange={(overlay) => setPrefs({ overlay })} />
             {prefs.overlay !== 'none' && (
@@ -388,18 +413,24 @@ export function App() {
                 onChange={(e) => setPrefs({ overlayAlpha: Number(e.target.value) })}
               />
             )}
-            <label className="check">
+            <label className="check" title="Draw the rivers">
               <input type="checkbox" checked={prefs.rivers} onChange={(e) => setPrefs({ rivers: e.target.checked })} />
               Rivers
             </label>
-            <label className="check">
+            <label className="check" title="Lines of longitude and latitude, every 15 degrees">
               <input type="checkbox" checked={prefs.graticule} onChange={(e) => setPrefs({ graticule: e.target.checked })} />
               Grid
             </label>
-            <label className="check">
+            <label className="check" title="Lines that join places of equal height">
               <input type="checkbox" checked={prefs.contours} onChange={(e) => setPrefs({ contours: e.target.checked })} />
               Contours
             </label>
+            {prefs.mapStyle === 'satellite' && (
+              <label className="check" title="A layer of cloud over the satellite picture">
+                <input type="checkbox" checked={prefs.clouds} onChange={(e) => setPrefs({ clouds: e.target.checked })} />
+                Clouds
+              </label>
+            )}
             {prefs.advanced && (
               <label className="check" title="The cell mesh the planet is computed on. Drawn when the map is still.">
                 <input type="checkbox" checked={prefs.mesh} onChange={(e) => setPrefs({ mesh: e.target.checked })} />

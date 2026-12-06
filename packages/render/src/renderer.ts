@@ -1,11 +1,18 @@
 import type { PackedStack } from '@fantasim/core';
 import { FRAGMENT, VERTEX } from './shader';
-import type { Frame } from './view';
+import { PROJECTIONS, type Frame, type Projection } from './view';
 
 export type Overlay = 'none' | 'height' | 'biome' | 'water';
 const OVERLAY_ID: Record<Overlay, number> = { none: 0, height: 1, biome: 2, water: 3 };
 
+/** How the map is painted: the parchment atlas, or realistic colours as if seen from orbit. */
+export type MapStyle = 'atlas' | 'satellite';
+const PROJ_ID = Object.fromEntries(PROJECTIONS.map((p) => [p.value, p.id])) as Record<Projection, number>;
+
 export interface DrawOptions {
+  style: MapStyle;
+  /** A cloud layer over the satellite style. The atlas has none. */
+  clouds: boolean;
   overlay: Overlay;
   /** 0 to 1. */
   overlayAlpha: number;
@@ -132,7 +139,9 @@ export class MapRenderer {
     gl.clearColor(0, 0, 0, 0);
     gl.clear(gl.COLOR_BUFFER_BIT);
     gl.uniform1i(this.u('uMode'), 0);
-    gl.uniform1i(this.u('uProj'), F.proj === 'globe' ? 1 : 0);
+    gl.uniform1i(this.u('uProj'), PROJ_ID[F.proj] ?? 0);
+    gl.uniform1i(this.u('uStyle'), opt.style === 'satellite' ? 1 : 0);
+    gl.uniform1i(this.u('uCloud'), opt.clouds ? 1 : 0);
     gl.uniform1i(this.u('uOv'), OVERLAY_ID[opt.overlay]);
     gl.uniform1f(this.u('uOvA'), opt.overlayAlpha);
     gl.uniform1i(this.u('uGrat'), opt.graticule ? 1 : 0);

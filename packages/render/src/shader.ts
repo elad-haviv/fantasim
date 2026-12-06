@@ -1,7 +1,7 @@
 /**
  * The map is one fragment shader. For each pixel it undoes the projection to
  * find the point on the sphere, runs the noise layer stack there, and inks the
- * result in the parchment style. Because the terrain is a function and not a
+ * result, in the parchment atlas style or in satellite colours. Because the terrain is a function and not a
  * picture, it follows a slider as you drag it and adds finer octaves as you
  * zoom, and the coastline (where height crosses sea level) stays a crisp line.
  *
@@ -14,7 +14,7 @@ export const FRAGMENT = `#version 300 es
 precision highp float;precision highp int;
 #define PI 3.14159265
 const int ML=8;
-uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ;uniform mat3 uRot;
+uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ,uStyle,uCloud;uniform mat3 uRot;
 uniform vec4 uA[ML],uB[ML],uC[ML];uniform float uSeed,uSea,uCurve,uTemp,uWet,uTilt,uOvA;uniform vec2 uRB;
 uniform sampler2D uCell;uniform vec3 uPal[16];
 out vec4 o;
@@ -51,12 +51,18 @@ float height(vec3 p,float px){float h=.5;
 float elev(float h){float c=h-uSea;return c>0.?pow(clamp(c/(1.-uSea),0.,1.),uCurve):c/max(uSea,.05);}
 float tempF(vec3 p,float e){return clamp(1.03-pow(abs(p.z),1.3)*(1.3-uTilt*.45)-max(e,0.)*.55+uTemp+gn(p*3.+9.,91u)*.07,0.,1.);}
 float moistF(vec3 p,float px){float n=fb(p*2.3+5.,5,.5,2.,uint(uSeed)+77u,2.3*px,1)*1.6*.5+.5;float lat=asin(clamp(p.z,-1.,1.));float band=.5+.4*cos(lat*6.);return clamp(mix(n,band,.4)+uWet,0.,1.);}
-vec3 biome(float t,float m,float e){
+// Land colour from climate. sat picks the satellite palette over the parchment one.
+vec3 biome(float t,float m,float e,bool sat){
  vec3 tundra=vec3(.82,.80,.68),taiga=vec3(.64,.70,.56),forest=vec3(.67,.74,.52),grass=vec3(.82,.82,.57),desert=vec3(.91,.80,.57),savanna=vec3(.86,.78,.50),jungle=vec3(.52,.68,.46),rock=vec3(.74,.67,.57),snow=vec3(.96,.95,.92);
+ if(sat){tundra=vec3(.55,.56,.44);taiga=vec3(.20,.36,.25);forest=vec3(.22,.42,.19);grass=vec3(.47,.58,.26);desert=vec3(.82,.70,.46);savanna=vec3(.66,.62,.30);jungle=vec3(.10,.36,.14);rock=vec3(.48,.43,.38);snow=vec3(.95,.96,.98);}
  vec3 dry=mix(tundra,desert,smoothstep(.22,.55,t));vec3 mid=mix(tundra,mix(grass,savanna,smoothstep(.62,.8,t)),smoothstep(.2,.42,t));
  vec3 wet=mix(taiga,mix(forest,jungle,smoothstep(.62,.8,t)),smoothstep(.28,.48,t));
  vec3 c=m<.45?mix(dry,mid,smoothstep(.18,.45,m)):mix(mid,wet,smoothstep(.45,.68,m));
  c=mix(c,rock,smoothstep(.42,.7,e));c=mix(c,snow,max(1.-smoothstep(.09,.16,t),smoothstep(.72,.9,e)));return c;}
+// Equal Earth projection (Savric, Patterson and Jenny, 2018). The same numbers are in view.ts.
+const float EA1=1.340264,EA2=-.081106,EA3=.000893,EA4=.003796,EM=.8660254,EYMAX=1.3173628,SQ2=1.41421356;
+float eeY(float t){float t2=t*t,t6=t2*t2*t2;return t*(EA1+EA2*t2+t6*(EA3+EA4*t2));}
+float eeD(float t){float t2=t*t,t6=t2*t2*t2;return EA1+3.*EA2*t2+t6*(7.*EA3+9.*EA4*t2);}
 vec3 ramp(float t,vec3 a,vec3 b,vec3 c,vec3 d){t=clamp(t,0.,1.)*3.;return t<1.?mix(a,b,t):t<2.?mix(b,c,t-1.):mix(c,d,t-2.);}
 void main(){
  vec3 p;float px;
@@ -64,8 +70,25 @@ void main(){
  if(uMode==2){float lon=gl_FragCoord.x/uRB.x*2.*PI-PI,lat=gl_FragCoord.y/uRB.y*PI-PI/2.;p=vec3(cos(lat)*cos(lon),cos(lat)*sin(lon),sin(lat));px=2.*PI/uRB.x;
   o=vec4(vec3(layerV(uSolo,p,px)*.5+.5),1.);return;}
  vec2 s=(gl_FragCoord.xy-uCenter)/uK;vec3 q;px=1./uK;
- if(uProj==1){float r2=dot(s,s);if(r2>1.){float g=smoothstep(1.06,1.,sqrt(r2))*.3;o=vec4(vec3(.45,.6,.8)*g,g);return;}q=vec3(s,sqrt(1.-r2));px/=max(q.z,.25);}
- else{if(abs(s.x)>PI||abs(s.y)>PI/2.){o=vec4(0.);return;}q=vec3(cos(s.y)*sin(s.x),sin(s.y),cos(s.y)*cos(s.x));}
+ // Undo the projection: 0 flat (equirectangular), 1 globe, 2 Mollweide, 3 Equal Earth, 4 azimuthal equal-area.
+ // edge is the distance inside the map's outline in pixels. Pixels up to two outside it are still worked out
+ // (at the nearest point on the outline) and then drawn clear, so the screen derivatives that the coastline
+ // and the hill shading rely on stay sound right up to the edge.
+ float edge=9.;
+ if(uProj==1){float r2=dot(s,s);if(r2>1.){float g=(1.-smoothstep(1.,1.06,sqrt(r2)))*.3;o=vec4(vec3(.45,.6,.8)*g,g);return;}q=vec3(s,sqrt(1.-r2));px/=max(q.z,.25);}
+ else if(uProj==4){float r=length(s);edge=(2.-r)*uK;if(edge<-2.){o=vec4(0.);return;}vec2 d=s*min(1.,2./max(r,1e-6));float r2=dot(d,d);q=vec3(d*sqrt(max(1.-r2*.25,0.)),1.-r2*.5);}
+ else{float lo=s.x,la=s.y;
+  if(uProj==0){edge=min(PI-abs(lo),PI/2.-abs(la))*uK;}
+  else if(uProj==2){float th=asin(clamp(s.y/SQ2,-1.,1.)),ct=max(cos(th),1e-5);
+   la=asin(clamp((2.*th+sin(2.*th))/PI,-1.,1.));lo=PI*s.x/(2.*SQ2*ct);
+   // the outline is the ellipse x*x/8+y*y/2=1; this is the distance to it, to first order
+   edge=(1.-s.x*s.x/8.-s.y*s.y/2.)/max(length(vec2(s.x/4.,s.y)),1e-4)*uK;}
+  else{float y=clamp(s.y,-EYMAX,EYMAX),th=y;for(int i=0;i<6;i++)th-=(eeY(th)-y)/eeD(th);
+   float ct=max(cos(th),1e-5),d=eeD(th);la=asin(clamp(sin(th)/EM,-1.,1.));lo=EM*s.x*d/ct;edge=min((PI-abs(lo))*ct/(EM*d),EYMAX-abs(s.y))*uK;}
+  // Equal Earth measures its edge sideways, which overstates the distance where the outline slants, so it gets more room.
+  if(edge<(uProj==3?-6.:-2.)){o=vec4(0.);return;}
+  lo=clamp(lo,-PI,PI);la=clamp(la,-PI/2.,PI/2.);
+  q=vec3(cos(la)*sin(lo),sin(la),cos(la)*cos(lo));}
  p=uRot*q;
  float h=height(p,px),c=h-uSea,e=elev(h);
  float t=tempF(p,e),m=moistF(p,px);
@@ -76,10 +99,19 @@ void main(){
  float sh=dot(normalize(vec3(-g*.11,1.)),normalize(vec3(-.55,.6,.58)));
  float lat=asin(clamp(p.z,-1.,1.)),lon=atan(p.y,p.x);
  float grain=gn(vec3(gl_FragCoord.xy*.012,1.),3u)*.6+gn(vec3(gl_FragCoord.xy*.21,5.),4u)*.4;
- vec3 ink=vec3(.22,.16,.11),col;bool land=c>0.;
+ bool sat=uStyle==1;
+ vec3 ink=sat?vec3(.05,.06,.07):vec3(.22,.16,.11),col;bool land=c>0.;
  bool seaice=!land&&t<.07;
  vec3 paper=vec3(.925,.872,.745)*(1.+grain*.05);
- if(land){col=mix(paper,biome(t,m,e)*(1.+grain*.04),.62);col*=mix(1.,.5+.62*sh,.75);
+ float cloud=0.;
+ if(sat){
+   // Satellite style: biome-coloured land under hill shading, sea from shallow turquoise to deep blue.
+   if(land){col=biome(t,m,e,true)*(.42+.8*sh);}
+   else{col=mix(vec3(.10,.36,.50),vec3(.02,.09,.22),smoothstep(0.,.45,-e));col=mix(col,vec3(.22,.55,.6),(1.-smoothstep(0.,.06,-e))*.6);
+    if(seaice)col=mix(col,vec3(.9,.93,.96),.85);}
+   if(uCloud==1){float cd=fb(p*2.6+vec3(40.)+.6*vec3(gn(p*1.7,71u),gn(p*1.7+5.,72u),0.),6,.55,2.1,99u,2.6*px,1)*1.7*.5+.5;
+    cloud=smoothstep(.56,.82,cd)*.6;col=mix(col,vec3(1.),cloud);}}
+ else if(land){col=mix(paper,biome(t,m,e,false)*(1.+grain*.04),.62);col*=mix(1.,.5+.62*sh,.75);
    float rk=smoothstep(.5,.75,e);col=mix(col,col*(.86+.14*step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)*.25))),rk*.5);}
  else{col=mix(vec3(.80,.845,.80),vec3(.69,.775,.775),smoothstep(0.,.6,-e))*(1.+grain*.045);if(seaice)col=mix(col,vec3(.95,.95,.93),.8);
    // waterlines: a few fading ink lines parallel to the shore
@@ -95,8 +127,10 @@ void main(){
  if(has)col=mix(col,oc*(land?(.7+.35*sh):1.),a);
  if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3);}
  // coastline: one crisp ink line at any zoom, because it is the zero-crossing of the height function itself
- float coast=1.-smoothstep(.3,1.5,abs(c)/fw);col=mix(col,ink,coast*.92);
+ // In the satellite style it is a faint dark blue edge, and cloud hides it.
+ float coast=1.-smoothstep(.3,1.5,abs(c)/fw);col=sat?mix(col,vec3(.03,.10,.20),coast*.35*(1.-cloud)):mix(col,ink,coast*.92);
+ // The grid is dark ink on parchment and pale on the satellite picture, where dark lines vanish into the sea.
  if(uGrat==1){vec2 gg=vec2(lon,lat)/(PI/12.);vec2 gw=max(fwidth(gg),1e-5);
-  if(gw.x<.5){vec2 gl=abs(fract(gg+.5)-.5)/gw;float ln=1.-smoothstep(0.,1.2,min(gl.x,gl.y));col=mix(col,ink,ln*.22);}}
+  if(gw.x<.5){vec2 gl=abs(fract(gg+.5)-.5)/gw;float ln=1.-smoothstep(0.,1.2,min(gl.x,gl.y));col=mix(col,sat?vec3(.92,.96,1.):ink,ln*(sat?.3:.22));}}
  if(uProj==1){col*=.55+.45*smoothstep(0.,.5,q.z);}
- o=vec4(col,1.);}`;
+ float al=clamp(edge+.5,0.,1.);o=vec4(col*al,al);}`;

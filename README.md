@@ -36,12 +36,16 @@ Node 20 or newer. The app needs a browser with WebGL2.
    of 10,000 to 80,000 cells, then works out temperature, moisture, biomes and rivers there. The biome overlay, the
    rivers and the readout under the cursor come from the cells.
 
+The map can be drawn as a globe, a flat grid, a Mollweide oval, Equal Earth or an equal-area disc, each centred
+anywhere, and in two styles: the parchment atlas or satellite colours with optional cloud. Shape and style are
+preferences of the browser, not part of the world file.
+
 The GPU works in 32-bit floats and the worker in 64-bit, so the two agree closely but not bit for bit. The cells are the
 truth; the shader is the preview.
 
 ## Not in this milestone
 
-More projections, satellite style, image and paint layers, lakes, the sky and calendar card, history, the encyclopaedia
+Image and paint layers, lakes, the sky and calendar card, history, the encyclopaedia
 and settlements all come in later milestones. See the design document for the plan.
 
 ## Deploying
