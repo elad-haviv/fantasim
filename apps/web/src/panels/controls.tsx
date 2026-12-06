@@ -1,4 +1,4 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 
 export function Slider(props: {
   label: string;
@@ -173,3 +173,57 @@ export function Segmented<T extends string>(props: {
 export const deg = (v: number) => Math.round(v) + '°';
 export const pct = (v: number) => Math.round(v * 100) + '%';
 export const signed = (v: number) => (v > 0 ? '+' : '') + Math.round(v * 100);
+
+/**
+ * A button that opens a small list of tick boxes under it. A click anywhere else, or Esc, closes the list.
+ * It keeps a row of rarely changed switches down to one control.
+ */
+export function TickMenu(props: {
+  label: string;
+  title: string;
+  items: { key: string; label: string; title: string; checked: boolean; disabled?: boolean; onChange: (on: boolean) => void }[];
+}) {
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement>(null);
+  const button = useRef<HTMLButtonElement>(null);
+  const id = useId();
+  useEffect(() => {
+    if (!open) return;
+    const onDown = (e: PointerEvent) => {
+      if (!box.current?.contains(e.target as Node)) setOpen(false);
+    };
+    // Caught before the app's own keys, so Esc closes only the list.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      setOpen(false);
+      button.current?.focus();
+    };
+    window.addEventListener('pointerdown', onDown, true);
+    window.addEventListener('keydown', onKey, true);
+    return () => {
+      window.removeEventListener('pointerdown', onDown, true);
+      window.removeEventListener('keydown', onKey, true);
+    };
+  }, [open]);
+  const on = props.items.filter((i) => i.checked && !i.disabled).length;
+  return (
+    <div className="tickmenu" ref={box}>
+      <button ref={button} type="button" aria-haspopup="true" aria-expanded={open} aria-controls={open ? id : undefined} title={props.title} onClick={() => setOpen(!open)}>
+        {props.label}
+        <span className="tickmenu-count" aria-label={`${on} shown`}>{on}</span>
+        <span className="caret" aria-hidden="true">▾</span>
+      </button>
+      {open && (
+        <div className="tickmenu-list" id={id} role="group" aria-label={props.title}>
+          {props.items.map((i) => (
+            <label key={i.key} title={i.title} className={i.disabled ? 'off' : ''}>
+              <input type="checkbox" checked={i.checked} disabled={i.disabled} onChange={(e) => i.onChange(e.target.checked)} />
+              {i.label}
+            </label>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}

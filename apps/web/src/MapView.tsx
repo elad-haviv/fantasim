@@ -1,13 +1,14 @@
 import { useEffect, useRef } from 'react';
 import {
   insertPoint, lonLatToXYZ, moveAnnotation, movePoint, visibleAnnotations, xyzToLonLat,
-  type Annotations, type LonLat, type PackedStack,
+  type Annotations, type LonLat, type PackedStack, type Vec3,
 } from '@fantasim/core';
 import {
   MapRenderer, makeFrame, panView, projectXYZ, unprojectXYZ, zoomView, type Frame, type MapStyle, type Overlay, type View,
 } from '@fantasim/render';
 import { BIOMES, nearestCell, type Terrain } from '@fantasim/terrain';
 import { EMPTY_SCENE, drawMarks, findAt, type Draft, type Scene, type Tool } from './marks/draw';
+import { rotatePoints, setPoints } from './marks/move';
 
 export interface HoverInfo {
   lon: number;
@@ -73,6 +74,9 @@ function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: n
   const grow = Math.min(1 + Math.log2(Math.max(zoom, 1)) * 0.3, 2.4);
   const widths = [0.75 * grow, 1.25 * grow, 2 * grow];
   const jump = riverJump(F);
+  // On the disc map the far side is stretched round the rim, where rivers would smear into arcs: they stop short of it.
+  const disc = F.proj === 'azimuthal';
+  const far = (x: number, y: number, z: number) => disc && x * F.f[0] + y * F.f[1] + z * F.f[2] < -0.8;
   ctx.lineCap = 'round';
   ctx.lineJoin = 'round';
   ctx.strokeStyle = ink;
@@ -82,7 +86,7 @@ function drawRivers(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, zoom: n
     for (let r = 0; r < R.start.length - 1; r++) {
       let px = 0, py = 0, has = false;
       for (let i = R.start[r]; i < R.start[r + 1]; i++) {
-        const s = projectXYZ(F, R.xyz[i * 3], R.xyz[i * 3 + 1], R.xyz[i * 3 + 2]);
+        const s = far(R.xyz[i * 3], R.xyz[i * 3 + 1], R.xyz[i * 3 + 2]) ? null : projectXYZ(F, R.xyz[i * 3], R.xyz[i * 3 + 1], R.xyz[i * 3 + 2]);
         if (!s) {
           has = false;
           continue;
@@ -134,7 +138,9 @@ function drawMesh(ctx: CanvasRenderingContext2D, F: Frame, T: Terrain, ink: stri
 type Press =
   | { mode: 'pan'; x: number; y: number; sx: number; sy: number; moved: boolean; onMark: boolean }
   | { mode: 'item'; id: string; dx: number; dy: number; sx: number; sy: number; moved: boolean; tag: string }
-  | { mode: 'corner'; id: string; index: number; sx: number; sy: number; moved: boolean; tag: string };
+  | { mode: 'corner'; id: string; index: number; sx: number; sy: number; moved: boolean; tag: string }
+  /** A whole path or zone: `from` is the place it was picked up by and `points` its corners at that moment. */
+  | { mode: 'shape'; id: string; from: Vec3; points: LonLat[]; sx: number; sy: number; moved: boolean; tag: string };
 let dragCount = 0;
 
 /** The map: a WebGL canvas for the terrain and a 2D canvas over it for rivers, the cell mesh and your marks. */
@@ -337,6 +343,10 @@ export function MapView(props: MapProps) {
           if (item && (item.kind === 'marker' || item.kind === 'label')) {
             const s = screenOf(F, [item.lon, item.lat]);
             if (s) press.current = { mode: 'item', id: item.id, dx: s[0] - x, dy: s[1] - y, sx: x, sy: y, moved: false, tag };
+          } else if (item) {
+            // A path or zone is picked up by the place under the cursor and turned over the planet as one piece.
+            const from = unprojectXYZ(F, x, y);
+            if (from) press.current = { mode: 'shape', id: item.id, from, points: item.points, sx: x, sy: y, moved: false, tag };
           }
         }
       }}
@@ -353,6 +363,13 @@ export function MapView(props: MapProps) {
             pr.y = e.clientY;
             touch();
             setView(panView(viewNow.current, F, dx, dy));
+          } else if (pr.mode === 'shape') {
+            if (!pr.moved) return;
+            const to = unprojectXYZ(F, x, y);
+            if (!to) return;
+            setCursor('grabbing');
+            // Always from where the shape was when it was picked up, so small errors do not add up along the drag.
+            setMarks(setPoints(marksNow.current, pr.id, rotatePoints(pr.points, pr.from, to)), pr.tag);
           } else if (pr.moved) {
             // A marker keeps the spot it was picked up by under the cursor; a corner goes to the cursor.
             const at = pr.mode === 'item' ? placeAt(F, x + pr.dx, y + pr.dy) : placeAt(F, x, y);

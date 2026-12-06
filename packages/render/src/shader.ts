@@ -105,19 +105,28 @@ float eeY(float t){float t2=t*t,t6=t2*t2*t2;return t*(EA1+EA2*t2+t6*(EA3+EA4*t2)
 float eeD(float t){float t2=t*t,t6=t2*t2*t2;return EA1+3.*EA2*t2+t6*(7.*EA3+9.*EA4*t2);}
 vec3 ramp(float t,vec3 a,vec3 b,vec3 c,vec3 d){t=clamp(t,0.,1.)*3.;return t<1.?mix(a,b,t):t<2.?mix(b,c,t-1.):mix(c,d,t-2.);}
 void main(){
- vec3 p,q=vec3(0.,0.,1.);float px,edge=9.;
+ vec3 p,q=vec3(0.,0.,1.);float px,edge=9.,rim=1.;vec2 s=vec2(0.);
  // Mode 2: one layer on its own as a small equirectangular thumbnail. A layer that shapes or bends is drawn here;
  // a colour layer may need the height and the climate, so it is drawn further down.
  if(uMode==2){float lon=gl_FragCoord.x/uRB.x*2.*PI-PI,lat=gl_FragCoord.y/uRB.y*PI-PI/2.;p=vec3(cos(lat)*cos(lon),cos(lat)*sin(lon),sin(lat));px=2.*PI/uRB.x;
   if(int(uD[uSolo].x)!=2){o=vec4(vec3(layerV(uSolo,p,px)*.5+.5),1.);return;}}
  else{
- vec2 s=(gl_FragCoord.xy-uCenter)/uK;px=1./uK;
+ s=(gl_FragCoord.xy-uCenter)/uK;px=1./uK;
  // Undo the projection: 0 flat (equirectangular), 1 globe, 2 Mollweide, 3 Equal Earth, 4 azimuthal equal-area.
  // edge is the distance inside the map's outline in pixels. Pixels up to two outside it are still worked out
  // (at the nearest point on the outline) and then drawn clear, so the screen derivatives that the coastline
  // and the hill shading rely on stay sound right up to the edge.
- if(uProj==1){float r2=dot(s,s);if(r2>1.){float g=(1.-smoothstep(1.,1.06,sqrt(r2)))*.3;o=vec4(vec3(.45,.6,.8)*g,g);return;}q=vec3(s,sqrt(1.-r2));px/=max(q.z,.25);}
- else if(uProj==4){float r=length(s);edge=(2.-r)*uK;if(edge<-2.){o=vec4(0.);return;}vec2 d=s*min(1.,2./max(r,1e-6));float r2=dot(d,d);q=vec3(d*sqrt(max(1.-r2*.25,0.)),1.-r2*.5);}
+ // The globe's limb is softened like the other outlines: pixels just outside it are worked out at the limb and
+ // then faded into the glow round the planet.
+ if(uProj==1){float r=length(s);edge=(1.-r)*uK;if(edge<-2.){float g=(1.-smoothstep(1.,1.06,r))*.3;o=vec4(vec3(.45,.6,.8)*g,g);return;}
+  vec2 d=s*min(1.,1./max(r,1e-6));q=vec3(d,sqrt(max(1.-dot(d,d),0.)));px/=max(q.z,.25);
+  // coasts crowd together at the limb: the ink lines thin out over the last sliver
+  rim=smoothstep(0.,.16,q.z);}
+ // On the disc the far side is stretched round the rim: a pixel there spans far more land than one at the centre.
+ // The noise is told so (px), and rim fades the ink lines and the hill shading out towards the rim (ch is how
+ // much the land is squeezed there: 1 at the centre, 0 at the rim).
+ else if(uProj==4){float r=length(s);edge=(2.-r)*uK;if(edge<-2.){o=vec4(0.);return;}vec2 d=s*min(1.,2./max(r,1e-6));float r2=dot(d,d);q=vec3(d*sqrt(max(1.-r2*.25,0.)),1.-r2*.5);
+  float ch=sqrt(max(1.-r2*.25,0.));px/=max(ch,.08);rim=smoothstep(.17,.5,ch);}
  else{float lo=s.x,la=s.y;
   if(uProj==0){edge=min(PI-abs(lo),PI/2.-abs(la))*uK;}
   else if(uProj==2){float th=asin(clamp(s.y/SQ2,-1.,1.)),ct=max(cos(th),1e-5);
@@ -139,6 +148,7 @@ void main(){
  // Slope for the hill shading. Screen derivatives are cheap but come in 2x2 pixel blocks, so a resting
  // map takes two more height samples per pixel for a clean slope.
  vec2 g;if(uHQ==1){g=vec2(elev(height(p+dFdx(p),px))-e,elev(height(p+dFdy(p),px))-e)*uK;}else{g=vec2(dFdx(e),dFdy(e))*uK;}
+ if(uProj==4)g*=rim;
  float sh=dot(normalize(vec3(-g*.11,1.)),normalize(vec3(-.55,.6,.58)));
  float lat=asin(clamp(p.z,-1.,1.)),lon=atan(p.y,p.x);
  float grain=gn(vec3(gl_FragCoord.xy*.012,1.),3u)*.6+gn(vec3(gl_FragCoord.xy*.21,5.),4u)*.4;
@@ -156,7 +166,7 @@ void main(){
    float rk=smoothstep(.5,.75,e);col=mix(col,col*(.86+.14*step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)*.25))),rk*.5);}
  else{col=mix(vec3(.80,.845,.80),vec3(.69,.775,.775),smoothstep(0.,.6,-e))*(1.+grain*.045);if(seaice)col=mix(col,vec3(.95,.95,.93),.8);
    // waterlines: a few fading ink lines parallel to the shore
-   float d=-c/fw;float rp=(1.-smoothstep(0.,1.1,abs(d-4.5)))*.5+(1.-smoothstep(0.,1.1,abs(d-10.)))*.3+(1.-smoothstep(0.,1.1,abs(d-17.)))*.16;col=mix(col,ink*1.6,rp*.55);}
+   float d=-c/fw;float rp=(1.-smoothstep(0.,1.1,abs(d-4.5)))*.5+(1.-smoothstep(0.,1.1,abs(d-10.)))*.3+(1.-smoothstep(0.,1.1,abs(d-17.)))*.16;col=mix(col,ink*1.6,rp*.55*rim);}
  // colour layers go over the map's own colours and under the cloud, the overlays and the ink
  if(uNC>0)col=paint(col,p,px,h,e,t,m,land?mix(1.,.5+.62*sh,.75):1.);
  if(sat&&uCloud==1){float cd=fb(p*2.6+vec3(40.)+.6*vec3(gn(p*1.7,71u),gn(p*1.7+5.,72u),0.),6,.55,2.1,99u,2.6*px,1)*1.7*.5+.5;
@@ -170,12 +180,13 @@ void main(){
   int id=int(texture(uCell,uv).r*255.+.5);oc=uPal[clamp(id,0,15)];has=true;}
  else if(uOv==3){oc=land?ramp(m,vec3(.86,.74,.48),vec3(.80,.85,.58),vec3(.38,.68,.62),vec3(.14,.30,.62)):mix(vec3(.66,.83,.92),vec3(.10,.22,.48),smoothstep(0.,.7,-e));has=true;}
  if(has)col=mix(col,oc*(land?(.7+.35*sh):1.),a);
- if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3);}
+ if((uCont==1||uOv==1)&&land){float ce=e*14.;float cl=1.-smoothstep(0.,1.2,abs(fract(ce+.5)-.5)/max(fwidth(ce),1e-5));col=mix(col,ink,cl*.3*rim);}
  // coastline: one crisp ink line at any zoom, because it is the zero-crossing of the height function itself
  // In the satellite style it is a faint dark blue edge, and cloud hides it.
- float coast=1.-smoothstep(.3,1.5,abs(c)/fw);col=sat?mix(col,vec3(.03,.10,.20),coast*.35*(1.-cloud)):mix(col,ink,coast*.92);
+ float coast=(1.-smoothstep(.3,1.5,abs(c)/fw))*rim;col=sat?mix(col,vec3(.03,.10,.20),coast*.35*(1.-cloud)):mix(col,ink,coast*.92);
  // The grid is dark ink on parchment and pale on the satellite picture, where dark lines vanish into the sea.
  if(uGrat==1){vec2 gg=vec2(lon,lat)/(PI/12.);vec2 gw=max(fwidth(gg),1e-5);
-  if(gw.x<.5){vec2 gl=abs(fract(gg+.5)-.5)/gw;float ln=1.-smoothstep(0.,1.2,min(gl.x,gl.y));col=mix(col,sat?vec3(.92,.96,1.):ink,ln*(sat?.3:.22));}}
+  if(gw.x<.5){vec2 gl=abs(fract(gg+.5)-.5)/gw;float ln=1.-smoothstep(0.,1.2,min(gl.x,gl.y));col=mix(col,sat?vec3(.92,.96,1.):ink,ln*(sat?.3:.22)*rim);}}
  if(uProj==1){col*=.55+.45*smoothstep(0.,.5,q.z);}
- float al=clamp(edge+.5,0.,1.);o=vec4(col*al,al);}`;
+ float al=clamp(edge+.5,0.,1.);o=vec4(col*al,al);
+ if(uProj==1&&al<1.){float g=(1.-smoothstep(1.,1.06,length(s)))*.3*(1.-al);o+=vec4(vec3(.45,.6,.8)*g,g);}}`;

@@ -5,7 +5,7 @@ import {
 } from '@fantasim/core';
 import type { MapStyle, Overlay, Projection, View } from '@fantasim/render';
 import { PROJECTIONS, nextProjection, zoomView } from '@fantasim/render';
-import { BIOMES, type Terrain } from '@fantasim/terrain';
+import { BIOMES, terrainKey as keyOfTerrain, type Terrain } from '@fantasim/terrain';
 import { MapView, type HoverInfo } from './MapView';
 import { MarkCard } from './marks/MarkCard';
 import { MarksPanel } from './marks/MarksPanel';
@@ -13,7 +13,7 @@ import { ToolHint, ToolStrip } from './marks/ToolStrip';
 import { MARK_KEYS, useMarks } from './marks/useMarks';
 import { PlanetPanel } from './panels/PlanetPanel';
 import { Crumbs, PLANES_NODE, UniverseBrowser, WORLD_NODE } from './panels/Universe';
-import { Segmented } from './panels/controls';
+import { Segmented, TickMenu } from './panels/controls';
 import { autosave, downloadWorld, loadAutosave, loadPrefs, savePrefs } from './storage';
 import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
@@ -54,9 +54,9 @@ const DEFAULT_PREFS: Prefs = {
 
 const OVERLAYS: { value: Overlay; label: string }[] = [
   { value: 'none', label: 'No overlay' },
-  { value: 'height', label: 'Height' },
-  { value: 'biome', label: 'Biomes' },
-  { value: 'water', label: 'Water' },
+  { value: 'height', label: 'Height overlay' },
+  { value: 'biome', label: 'Biome overlay' },
+  { value: 'water', label: 'Water overlay' },
 ];
 
 const KEYS: [string, string][] = [
@@ -209,8 +209,8 @@ export function App() {
     client.current = c;
     return () => c.dispose();
   }, [say]);
-  // Only what the generator reads: a new name, note or moon does not rebuild the cells.
-  const terrainKey = useMemo(() => JSON.stringify([packed, body.cells]), [packed, body.cells]);
+  // Only what the generator reads: a new name, note or moon does not rebuild the cells, and nor does a colour layer.
+  const terrainKey = useMemo(() => keyOfTerrain(packed, body.cells), [packed, body.cells]);
   useEffect(() => {
     if (!loaded) return;
     setBuilding(true);
@@ -270,6 +270,8 @@ export function App() {
         return;
       }
       if (typing) return;
+      // The arrow keys belong to a slider that has the focus: they change its value, not the view.
+      if (e.key.startsWith('Arrow') && el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return;
       if (!ko && stateRef.current.marks.key(e)) return e.preventDefault();
       const step = 0.35 / p.view.zoom;
       if (k === 'g') setPrefs({ view: { ...p.view, proj: nextProjection(p.view.proj) } });
@@ -475,7 +477,22 @@ export function App() {
               ]}
               onChange={(mapStyle) => setPrefs({ mapStyle })}
             />
-            <Segmented label="Overlay" value={prefs.overlay} options={OVERLAYS.map((o) => ({ ...o, title: o.label + ' (O for the next)' }))} onChange={(overlay) => setPrefs({ overlay })} />
+            <select
+              className="shape"
+              aria-label="Overlay"
+              title="A coloured overlay on the map (O for the next)"
+              value={prefs.overlay}
+              onChange={(e) => {
+                setPrefs({ overlay: e.target.value as Overlay });
+                e.target.blur();
+              }}
+            >
+              {OVERLAYS.map((o) => (
+                <option key={o.value} value={o.value}>
+                  {o.label}
+                </option>
+              ))}
+            </select>
             {prefs.overlay !== 'none' && (
               <input
                 className="alpha"
@@ -489,30 +506,26 @@ export function App() {
                 onChange={(e) => setPrefs({ overlayAlpha: Number(e.target.value) })}
               />
             )}
-            <label className="check" title="Draw the rivers">
-              <input type="checkbox" checked={prefs.rivers} onChange={(e) => setPrefs({ rivers: e.target.checked })} />
-              Rivers
-            </label>
-            <label className="check" title="Lines of longitude and latitude, every 15 degrees">
-              <input type="checkbox" checked={prefs.graticule} onChange={(e) => setPrefs({ graticule: e.target.checked })} />
-              Grid
-            </label>
-            <label className="check" title="Lines that join places of equal height">
-              <input type="checkbox" checked={prefs.contours} onChange={(e) => setPrefs({ contours: e.target.checked })} />
-              Contours
-            </label>
-            {prefs.mapStyle === 'satellite' && (
-              <label className="check" title="A layer of cloud over the satellite picture">
-                <input type="checkbox" checked={prefs.clouds} onChange={(e) => setPrefs({ clouds: e.target.checked })} />
-                Clouds
-              </label>
-            )}
-            {prefs.advanced && (
-              <label className="check" title="The cell mesh the planet is computed on. Drawn when the map is still.">
-                <input type="checkbox" checked={prefs.mesh} onChange={(e) => setPrefs({ mesh: e.target.checked })} />
-                Cells
-              </label>
-            )}
+            <TickMenu
+              label="Show"
+              title="What is drawn on the map"
+              items={[
+                { key: 'rivers', label: 'Rivers', title: 'Draw the rivers', checked: prefs.rivers, onChange: (rivers) => setPrefs({ rivers }) },
+                { key: 'grid', label: 'Grid', title: 'Lines of longitude and latitude, every 15 degrees', checked: prefs.graticule, onChange: (graticule) => setPrefs({ graticule }) },
+                { key: 'contours', label: 'Contours', title: 'Lines that join places of equal height', checked: prefs.contours, onChange: (contours) => setPrefs({ contours }) },
+                {
+                  key: 'clouds',
+                  label: 'Clouds',
+                  title: prefs.mapStyle === 'satellite' ? 'A layer of cloud over the satellite picture' : 'Clouds are drawn in the satellite style only',
+                  checked: prefs.clouds,
+                  disabled: prefs.mapStyle !== 'satellite',
+                  onChange: (clouds) => setPrefs({ clouds }),
+                },
+                ...(prefs.advanced
+                  ? [{ key: 'cells', label: 'Cells', title: 'The cell mesh the planet is computed on. Drawn when the map is still.', checked: prefs.mesh, onChange: (mesh: boolean) => setPrefs({ mesh }) }]
+                  : []),
+              ]}
+            />
             {prefs.view.zoom !== 1 && (
               <button type="button" onClick={() => setPrefs({ view: { ...prefs.view, zoom: 1 } })} title="Show the whole planet">
                 Whole planet
@@ -541,7 +554,8 @@ export function App() {
               <h3>Start here</h3>
               <p>
                 This is {body.name}. Drag to turn it and scroll to zoom. <b>Reroll</b> gives a new planet, and the noise
-                layers on the left shape the land.
+                layers on the left shape the land. <b>Universe</b> in the top bar lists every system, planet and moon.
+                The tools at the left edge of the map place your own markers, paths, zones and labels.
               </p>
               <button type="button" className="primary" onClick={() => setPrefs({ welcomed: true })}>
                 Got it
