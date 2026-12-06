@@ -14,7 +14,7 @@ import { MARK_KEYS, useMarks } from './marks/useMarks';
 import { PlanetPanel } from './panels/PlanetPanel';
 import { Crumbs, PLANES_NODE, UniverseBrowser, WORLD_NODE } from './panels/Universe';
 import { Segmented, TickMenu } from './panels/controls';
-import { autosave, downloadWorld, loadAutosave, loadPrefs, savePrefs } from './storage';
+import { autosave, autosaveNow, downloadWorld, loadAutosave, loadPrefs, savePrefs } from './storage';
 import { focusables, isTyping } from './keys';
 import { useWorld } from './store';
 import { TerrainClient } from './terrainClient';
@@ -201,29 +201,31 @@ export function App() {
   }, [openText]);
   // The world is kept a moment after each change. `unsaved` is the change still waiting for that moment.
   const unsaved = useRef<WorldFile | null>(null);
-  const flush = useCallback(() => {
+  const flush = useCallback((leaving: boolean) => {
     const w = unsaved.current;
     if (!w) return;
     unsaved.current = null;
-    autosave(w).catch(() => undefined);
+    if (leaving) autosaveNow(w);
+    else autosave(w).catch(() => undefined);
   }, []);
   useEffect(() => {
     if (!loaded) return;
     unsaved.current = world;
-    const id = setTimeout(flush, 600);
+    const id = setTimeout(() => flush(false), 600);
     return () => clearTimeout(id);
   }, [world, loaded, flush]);
   // Leaving the page (a reload, a closed tab, another app on a phone) must not lose the change that was waiting.
   useEffect(() => {
+    const onLeave = () => flush(true);
     const onHide = () => {
-      if (document.visibilityState === 'hidden') flush();
+      if (document.visibilityState === 'hidden') flush(true);
     };
-    window.addEventListener('pagehide', flush);
-    window.addEventListener('beforeunload', flush);
+    window.addEventListener('pagehide', onLeave);
+    window.addEventListener('beforeunload', onLeave);
     document.addEventListener('visibilitychange', onHide);
     return () => {
-      window.removeEventListener('pagehide', flush);
-      window.removeEventListener('beforeunload', flush);
+      window.removeEventListener('pagehide', onLeave);
+      window.removeEventListener('beforeunload', onLeave);
       document.removeEventListener('visibilitychange', onHide);
     };
   }, [flush]);
@@ -359,6 +361,12 @@ export function App() {
       if (typing) return;
       // The arrow keys belong to a slider that has the focus: they change its value, not the view.
       if (e.key.startsWith('Arrow') && el?.tagName === 'INPUT' && (el as HTMLInputElement).type === 'range') return;
+      if (uo !== null) {
+        // The Universe list is open over the settings: the keys of the map behind it wait, as they do behind a dialog.
+        if (k === 'u') setUniverse(null);
+        else if (e.key === '?') setKeysOpen(true);
+        return;
+      }
       if (stateRef.current.marks.key(e)) return e.preventDefault();
       const step = 0.35 / p.view.zoom;
       if (k === 'g') setPrefs({ view: { ...p.view, proj: nextProjection(p.view.proj) } });

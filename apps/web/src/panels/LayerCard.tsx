@@ -4,6 +4,7 @@ import {
   MASKS, MASK_LABELS, NOISE_LABELS, NOISE_TYPES, REACHES, REACH_LABELS, ROLES, ROLE_LABELS, cleanName, imageKindFor, makeLayer,
   type Layer, type LayerImage, type NoiseType,
 } from '@fantasim/core';
+import { SIZE_MAX, SIZE_MIN, SIZE_STEP, scaleOfSize, sizeOfScale, sizeText } from './featureSize';
 import { imageLimitText, imageSizeText, loadLayerImage } from '../images';
 import { Check, Colours, Select, Slider, deg, pct } from './controls';
 
@@ -21,21 +22,6 @@ const BLEND_GROUPS = [
   { title: 'Contrast', options: ['overlay', 'hardlight', 'softlight'] as const },
   { title: 'Compare', options: ['difference', 'exclusion'] as const },
 ];
-
-/**
- * "Feature size" on the screen runs the natural way: further right is bigger. The layer itself keeps `scale`, which
- * is how many times the pattern repeats (the reverse), so files and heights are what they always were. The slider
- * moves in doublings, so small and large features each get their share of its length.
- */
-const SCALE_MIN = 0.3, SCALE_MAX = 16;
-export const SIZE_MIN = -Math.log2(SCALE_MAX), SIZE_MAX = Math.round(-Math.log2(SCALE_MIN) * 100) / 100;
-export const sizeOfScale = (scale: number) => Math.max(SIZE_MIN, Math.min(SIZE_MAX, -Math.log2(scale)));
-export const scaleOfSize = (size: number) => Math.max(SCALE_MIN, Math.min(SCALE_MAX, Math.round(2 ** -size * 100) / 100));
-/** The size shown beside the slider: 1 is a pattern about as wide as the planet's radius. */
-export const sizeText = (scale: number) => {
-  const size = 1 / scale;
-  return size >= 1 ? String(Math.round(size * 10) / 10) : String(Math.round(size * 100) / 100);
-};
 
 /** The kinds offered by "Add layer": a name, a line of plain words, and the layer each starts as. */
 export const LAYER_KINDS: { id: string; title: string; text: string; top?: boolean; picture?: boolean; make: () => Layer }[] = [
@@ -350,7 +336,7 @@ export function LayerCard(props: {
                 value={sizeOfScale(l.scale)}
                 min={SIZE_MIN}
                 max={SIZE_MAX}
-                step={0.01}
+                step={SIZE_STEP}
                 format={() => sizeText(l.scale)}
                 hint="How big the shapes of the pattern are. Further right is bigger; 1 is about as wide as the planet’s radius."
                 onChange={(v) => set({ scale: scaleOfSize(v) }, 'scale')}
