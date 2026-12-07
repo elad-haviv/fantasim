@@ -790,6 +790,8 @@ export function App() {
             onYear={H.setYear}
             running={H.running}
             onOpenInLore={openInLore}
+            selected={loreSel}
+            onSelect={selectLore}
             onShowOnMap={(t) => {
               if (t.entityId) H.select(t.entityId);
               if (t.cell !== undefined) H.focusOnMap(t.cell);
