@@ -13,6 +13,7 @@ npm run dev        # the app, at http://localhost:5173
 npm test           # unit tests
 npm run typecheck
 npm run build      # static site in apps/web/dist
+node checks/recorder-fallback.cjs   # browser check of the recorder fallback; needs Playwright and a preview on port 4188 (see the file)
 ```
 
 Node 20 or newer. The app needs a browser with WebGL2.

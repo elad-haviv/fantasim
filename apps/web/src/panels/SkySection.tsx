@@ -1,4 +1,4 @@
-import { SKY_LIMITS, sunWarmth, withSky, type Body, type SkyFacts } from '@fantasim/core';
+import { SKY_LIMITS, climateInputs, sunWarmth, withSky, type Body, type SkyFacts } from '@fantasim/core';
 import { NumberField, Section, Slider } from './controls';
 
 const n = (v: number) => v.toLocaleString('en', { maximumFractionDigits: 1 });
@@ -17,11 +17,12 @@ export function SkySection(props: {
   const moon = b.kind === 'moon';
   const set = (patch: Parameters<typeof withSky>[1], tag: string) => props.onChange(withSky(b, patch), 'sky-' + tag);
   const warm = Math.round(sunWarmth(b.sky.sun) * 66);
+  const climate = climateInputs(b);
   return (
     <Section title="Sky and calendar">
       <NumberField
         label="Day length" unit="hours" value={b.sky.dayHours} min={SKY_LIMITS.dayHours[0]} max={SKY_LIMITS.dayHours[1]} step={0.5}
-        hint="Hours from one sunrise to the next" onChange={(v) => set({ dayHours: v }, 'day')}
+        hint="Hours from one sunrise to the next. Long days and nights dry the high inland and are hard on the land; a fast spin makes more, narrower belts of rain and dry" onChange={(v) => set({ dayHours: v }, 'day')}
       />
       {moon ? (
         <NumberField
@@ -32,12 +33,12 @@ export function SkySection(props: {
       ) : (
         <NumberField
           label="Year length" unit="days" value={b.sky.yearDays} min={SKY_LIMITS.yearDays[0]} max={SKY_LIMITS.yearDays[1]}
-          hint="Days in one year" onChange={(v) => set({ yearDays: v }, 'year')}
+          hint="Days in one year. A long year makes long seasons, which are hard on land away from the equator; the more tilt, the more so" onChange={(v) => set({ yearDays: v }, 'year')}
         />
       )}
       <Slider
         label="Axial tilt" value={b.sky.tiltDeg} min={0} max={90} step={1} format={(v) => Math.round(v) + '°'}
-        hint="More tilt means stronger seasons and milder poles" onChange={(v) => set({ tiltDeg: v }, 'tilt')}
+        hint="More tilt means stronger seasons and milder poles. Past 60° the poles get as much of the year’s sun as the equator, and near 90° they are the warm end" onChange={(v) => set({ tiltDeg: v }, 'tilt')}
       />
       {!moon && (
         <Slider
@@ -98,7 +99,20 @@ export function SkySection(props: {
           <dt>Climate</dt>
           <dd>
             {warm === 0 ? 'The sunlight neither warms nor cools it' : `The sunlight ${warm > 0 ? 'warms' : 'cools'} it by about ${Math.abs(warm)} °C`}
-            {b.tilt >= 0.6 ? ', and the tilt keeps the poles mild.' : b.tilt <= 0.15 ? ', and with so little tilt the poles stay bitter.' : '.'}
+            {b.sky.tiltDeg >= 80
+              ? ', and on its side like this the poles are warmer than the equator.'
+              : b.sky.tiltDeg > 60
+                ? ', and so steep a tilt warms the poles and cools the equator.'
+                : b.tilt >= 0.6
+                  ? ', and the tilt keeps the poles mild.'
+                  : b.tilt <= 0.15
+                    ? ', and with so little tilt the poles stay bitter.'
+                    : '.'}
+            {climate.dry > 0.02 && ' The long days dry the inland.'}
+            {climate.bands > 7 && ' The fast spin makes many narrow belts of rain.'}
+            {climate.bands < 5 && climate.dry <= 0.02 && ' The slow spin makes few, broad belts of rain.'}
+            {climate.harsh > 0.02 && ' The long seasons are hard on land away from the equator.'}
+            {climate.harsh < -0.02 && ' The short seasons are easy on land away from the equator.'}
           </dd>
         </div>
       </dl>

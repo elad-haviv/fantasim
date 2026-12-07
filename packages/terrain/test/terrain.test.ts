@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
-  BLEND_MODES, DISTORT_REACH, GENERATOR_VERSION, MASKS, NOISE_TYPES, PRESET_NAMES, currentBody, greyToUrl, makeLayer, newBody, packStack, parseWorld,
+  BLEND_MODES, DISTORT_REACH, GENERATOR_VERSION, MASKS, NOISE_TYPES, PICTURE_PATTERN, PRESET_NAMES, canMaskBy, currentBody, maskRefusal, greyToUrl, makeLayer, newBody, packStack, parseWorld, withSky as setSky,
   type Layer,
 } from '@fantasim/core';
 import golden from './golden-terrain-2.json';
 import {
-  BIOMES, biomeOf, blendHeight, buildMesh, buildTerrain, cell, elevation, fb, gn, imageValue, layerValue, maskValue, nearestCell, rawHeight,
+  BIOMES, biomeOf, blendHeight, buildMesh, buildTerrain, cell, elevation, fb, gn, imageValue, layerValue, maskValue, moisture, nearestCell, rawHeight, temperature,
 } from '../src';
 
 describe('noise', () => {
@@ -512,5 +512,145 @@ describe('colour layers', () => {
     const withColour = { ...base, stack: [makeLayer({ role: 'colour', colourBy: 'pattern', op: 1 }), ...base.stack, makeLayer({ role: 'colour', op: 1 })] };
     const A = packStack(base), B = packStack(withColour);
     for (let t = 0; t < 12; t++) expect(rawHeight(B, ...goldenPoint(t), 0.01)).toBe(rawHeight(A, ...goldenPoint(t), 0.01));
+  });
+});
+
+describe('the sky and the climate', () => {
+  const base = newBody('Continents', 7341);
+  const withSky = (patch: Partial<typeof base.sky>) => packStack(setSky(base, patch));
+  const pts = Array.from({ length: 400 }, (_, t) => goldenPoint(t));
+  const mean = (v: number[]) => v.reduce((a, b) => a + b, 0) / v.length;
+
+  it('an Earth-like day, year and tilt leave the climate exactly as it was before they were read', () => {
+    const P = withSky({});
+    expect([P.flat, P.bands, P.dry, P.swing, P.harsh, P.pre]).toEqual([0, 6, 0, 0, 0, 0]);
+    const cl = (v: number, a: number, b: number) => (v < a ? a : v > b ? b : v);
+    for (const [x, y, z] of pts) {
+      for (const e of [-0.4, 0, 0.1, 0.7]) {
+        // The formulas of generator terrain-2, as they stood.
+        const t = cl(1.03 - Math.pow(Math.abs(z), 1.3) * (1.3 - P.tilt * 0.45) - Math.max(e, 0) * 0.55 + P.temp + gn(x * 3 + 9, y * 3 + 9, z * 3 + 9, 91) * 0.07, 0, 1);
+        expect(temperature(P, x, y, z, e)).toBe(t);
+        const n = fb(x * 2.3 + 5, y * 2.3 + 5, z * 2.3 + 5, 5, 0.5, 2, ((P.seed | 0) + 77) >>> 0, 2.3 * 0.01, 1) * 1.6 * 0.5 + 0.5;
+        const band = 0.5 + 0.4 * Math.cos(Math.asin(cl(z, -1, 1)) * 6);
+        expect(moisture(P, x, y, z, 0.01, e)).toBe(cl(n + (band - n) * 0.4 + P.wet, 0, 1));
+      }
+    }
+  });
+  it('a tilt past 60 degrees keeps changing the climate: the poles warm and the equator cools, step by step to 90', () => {
+    const pole = pt(10, 88), equator = pt(10, 0);
+    let lastPole = -1, lastEq = 2;
+    for (const tiltDeg of [60, 65, 70, 75, 80, 85, 90]) {
+      // The body's tilt input stops at 60 degrees; the sky carries the rest.
+      const P = withSky({ tiltDeg });
+      const tp = temperature(P, ...pole, -0.2), te = temperature(P, ...equator, -0.2);
+      expect(tp).toBeGreaterThan(lastPole);
+      expect(te).toBeLessThan(lastEq);
+      lastPole = tp;
+      lastEq = te;
+    }
+    // At 90 degrees the poles are the warm end.
+    expect(lastPole).toBeGreaterThan(lastEq);
+    // Up to 60 degrees nothing is added.
+    expect(withSky({ tiltDeg: 60 }).flat).toBe(0);
+  });
+  it('a long day dries the high inland and cools the land; a short day makes more, narrower belts of rain', () => {
+    const still = withSky({}), slow = withSky({ dayHours: 5000 }), fast = withSky({ dayHours: 4 });
+    const inland = pts.map((p) => moisture(slow, ...p, 0.01, 0.5) - moisture(slow, ...p, 0.01, 0));
+    expect(Math.max(...inland)).toBeLessThanOrEqual(0);
+    expect(mean(inland)).toBeLessThan(-0.05);
+    expect(mean(pts.map((p) => temperature(slow, ...p, 0.2)))).toBeLessThan(mean(pts.map((p) => temperature(still, ...p, 0.2))));
+    expect(fast.bands).toBeGreaterThan(still.bands);
+    expect(slow.bands).toBeLessThan(still.bands);
+    expect(pts.some((p) => moisture(fast, ...p, 0.01, 0.1) !== moisture(still, ...p, 0.01, 0.1))).toBe(true);
+  });
+  it('a long year is harder on the land away from the equator, more so the steeper the tilt, and not at all with no tilt', () => {
+    const north = pt(40, 50);
+    const t = (patch: Partial<typeof base.sky>) => temperature(withSky(patch), ...north, 0.05);
+    expect(t({ yearDays: 5000 })).toBeLessThan(t({}));
+    expect(t({ yearDays: 40 })).toBeGreaterThan(t({}));
+    expect(t({ tiltDeg: 0, yearDays: 5000 })).toBe(t({ tiltDeg: 0 }));
+    expect(t({ tiltDeg: 45 }) - t({ tiltDeg: 45, yearDays: 5000 })).toBeGreaterThan(t({}) - t({ yearDays: 5000 }));
+    // The equator has no seasons to deepen.
+    expect(temperature(withSky({ yearDays: 5000 }), ...pt(40, 0), 0.3)).toBe(temperature(withSky({}), ...pt(40, 0), 0.3));
+  });
+  it('builds a different planet for another day or year, and the same one for the same sky', () => {
+    const small = { ...base, cells: 4000 };
+    const biomes = (patch: Partial<typeof base.sky>) => Array.from(buildTerrain(setSky(small, patch)).biome).join('');
+    const now = biomes({});
+    expect(biomes({})).toBe(now);
+    expect(biomes({ dayHours: 5000 })).not.toBe(now);
+    expect(biomes({ yearDays: 5000 })).not.toBe(now);
+    expect(biomes({ tiltDeg: 90 })).not.toBe(biomes({ tiltDeg: 60 }));
+  });
+});
+
+describe('what a mask by another layer may read', () => {
+  const noise = makeLayer({ name: 'Noise' });
+  const colourOf = (over: Partial<Layer>) => makeLayer({ role: 'colour', ...over });
+  const picture = { kind: 'colour' as const, w: 2, h: 1, url: 'data:image/png;base64,AAAA' };
+  it('offers layers with a value of their own and never a plain colour', () => {
+    const stack = [
+      noise,
+      makeLayer({ role: 'distort' }),
+      colourOf({ colourBy: 'pattern' }),
+      colourOf({ colourBy: 'solid' }),
+      colourOf({ colourBy: 'height' }),
+      colourOf({ colourBy: 'temperature' }),
+      colourOf({ colourBy: 'image', image: picture }),
+      colourOf({ colourBy: 'image', image: null }),
+      colourOf({ colourBy: 'solid' }),
+    ];
+    const offered = (i: number) => stack.map((_, j) => canMaskBy(stack, i, j));
+    // A layer that shapes the land: other shaping layers and distorters, and a colour layer's pattern.
+    expect(offered(0)).toEqual([false, true, true, false, false, false, false, false, false]);
+    // A colour layer may also read the brightness of a colour picture.
+    expect(offered(8)).toEqual([true, true, true, false, false, false, true, false, false]);
+    expect(canMaskBy(stack, 0, -1)).toBe(false);
+    expect(canMaskBy(stack, 0, 99)).toBe(false);
+    expect(maskRefusal(stack, 0, 3)).toMatch(/one colour/);
+    expect(maskRefusal(stack, 0, 6)).toMatch(/colour layers only/);
+    expect(maskRefusal(stack, 0, 1)).toBe('');
+  });
+  it('a mask that points at a layer with nothing to read acts as Everywhere, in the pack and when a file is opened', () => {
+    const stack = [colourOf({ colourBy: 'solid', mute: true }), flat(0.5), makeLayer({ type: 'solid', op: 0.4, mask: 'layer', maskLayer: 0 })];
+    const P = packStack(bodyOf(stack));
+    expect(P.c[2 * 4 + 1]).toBe(0);
+    for (let t = 0; t < 20; t++) expect(rawHeight(P, ...goldenPoint(t), PX)).toBeCloseTo(0.7);
+    const world = parseWorld(JSON.stringify({ format: 'fantasim', formatVersion: 1, systems: [{ bodies: [{ stack }] }] }));
+    expect(currentBody(world).stack[2].mask).toBe('none');
+    expect(currentBody(world).stack[2].maskLayer).toBe(-1);
+  });
+  it('packs a colour picture as its brightness, with no contrast or offset of the unused pattern', () => {
+    const P = packStack(bodyOf([colourOf({ colourBy: 'image', image: picture, type: 'ridged', contrast: 3, offset: 0.5 }), colourOf({ colourBy: 'solid', mask: 'layer', maskLayer: 0 })]));
+    expect(P.a[0]).toBe(PICTURE_PATTERN);
+    expect([P.c[2], P.c[3]]).toEqual([1, 0]);
+    expect(P.c[4 + 1]).toBe(MASKS.indexOf('layer'));
+    expect(P.d[4 + 1]).toBe(0);
+  });
+});
+
+describe('solo and inland-only on distorters', () => {
+  it('a distorter cannot be soloed: the land stays', () => {
+    const body = newBody('Twisted lands', 7341);
+    const at = body.stack.findIndex((l) => l.role === 'distort');
+    expect(at).toBeGreaterThanOrEqual(0);
+    const soloed = { ...body, stack: body.stack.map((l, i) => (i === at ? { ...l, solo: true } : l)) };
+    const P = packStack(soloed), Q = packStack(body);
+    expect(Array.from(P.a)).toEqual(Array.from(Q.a));
+    const world = parseWorld(JSON.stringify({ format: 'fantasim', formatVersion: 1, systems: [{ bodies: [soloed] }] }));
+    expect(currentBody(world).stack[at].solo).toBe(false);
+  });
+  it('an inland-only distorter reads the land without it: it bends the land and leaves the open sea alone', () => {
+    const land = makeLayer({ type: 'linear', gLon: 0, gLat: 90, blend: 'replace', op: 1 }); // north high, south low
+    const bend = makeLayer({ role: 'distort', type: 'solid', op: 1, mask: 'inland' });
+    const body = { ...bodyOf([bend, land]), sea: 0.5 };
+    const plain = packStack({ ...body, stack: [land] }), P = packStack(body);
+    expect(P.pre).toBe(1);
+    expect(plain.pre).toBe(0);
+    // Deep in the southern sea nothing moves; well inland the land is read from somewhere else.
+    expect(rawHeight(P, ...pt(20, -50), PX)).toBe(rawHeight(plain, ...pt(20, -50), PX));
+    expect(rawHeight(P, ...pt(20, 40), PX)).not.toBe(rawHeight(plain, ...pt(20, 40), PX));
+    // Switched off, it costs nothing.
+    expect(packStack({ ...body, stack: [{ ...bend, mute: true }, land] }).pre).toBe(0);
   });
 });

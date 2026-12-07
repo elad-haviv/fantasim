@@ -140,7 +140,8 @@ export function layerValue(P: PackedStack, i: number, x: number, y: number, z: n
     // Across the world: 1 at the chosen point, -1 on the far side.
     v = x * P.e[i * 4] + y * P.e[i * 4 + 1] + z * P.e[i * 4 + 2];
   } else {
-    // A height image: black is -1, white is 1. A layer whose picture is missing is flat.
+    // A height image: black is -1, white is 1. A layer whose picture is missing is flat. A colour picture's
+    // brightness (PICTURE_PATTERN) is never read here: it masks colour layers only, which the cells do not hold.
     const img = P.images[(P.d[i * 4 + 3] | 0) - 1];
     v = img instanceof PackedImage ? imageValue(img, x, y, z) * 2 - 1 : 0;
   }
@@ -183,8 +184,15 @@ export function blendHeight(b: number, h: number, v: number, op: number): number
 /** How far a distorter at full strength moves a point, as a fraction of the planet's radius. The shader has the same number. */
 const BEND = DISTORT_REACH;
 
-/** Raw height (about 0..1) from the whole stack. (x, y, z) is on the unit sphere, z points north. */
+/**
+ * Raw height (about 0..1) from the whole stack. (x, y, z) is on the unit sphere, z points north.
+ * A distorter with the mask "Inland only" reads the finished land, which it also changes. So the height is first
+ * worked out without those distorters, and that is the land their masks read, here and when they bend the colours.
+ */
 export function rawHeight(P: PackedStack, x: number, y: number, z: number, px: number): number {
+  return P.pre ? walk(P, x, y, z, px, false, walk(P, x, y, z, px, true, 0)) : walk(P, x, y, z, px, false, 0);
+}
+function walk(P: PackedStack, x: number, y: number, z: number, px: number, pre: boolean, hb: number): number {
   let h = 0.5;
   // Distorters move the place the later layers are read at. (qx, qy, qz) is that place for every layer
   // from here on; (ox, oy, oz) is one more push that only the very next layer gets.
@@ -205,7 +213,8 @@ export function rawHeight(P: PackedStack, x: number, y: number, z: number, px: n
     if (role === 2) continue; // colour layers do not change the height
     let op = P.a[i * 4 + 2];
     if (op <= 0) continue;
-    op *= maskValue(P, i, rx, ry, rz, h, px);
+    if (pre && role === 1 && (P.c[i * 4 + 1] | 0) === 3) continue;
+    op *= maskValue(P, i, rx, ry, rz, role === 1 ? hb : h, px);
     if (role === 1) {
       // Three readings of the pattern, with the axes swapped round, make a push in three directions.
       const k = op * BEND;
@@ -239,16 +248,18 @@ export function elevation(P: PackedStack, h: number): number {
 /** Temperature, 0 (frozen) .. 1 (hot). */
 export function temperature(P: PackedStack, x: number, y: number, z: number, e: number): number {
   return clamp(
-    1.03 - Math.pow(Math.abs(z), 1.3) * (1.3 - P.tilt * 0.45) - Math.max(e, 0) * 0.55 + P.temp +
-      gn(x * 3 + 9, y * 3 + 9, z * 3 + 9, 91) * 0.07,
+    1.03 - Math.pow(Math.abs(z), 1.3) * (1.3 - P.tilt * 0.45 - P.flat) - Math.max(e, 0) * 0.55 + P.temp +
+      gn(x * 3 + 9, y * 3 + 9, z * 3 + 9, 91) * 0.07 -
+      // Long seasons and long days are hard on the land, and far less so on the sea, which holds its warmth.
+      (P.harsh * smoothstep(0.25, 0.85, Math.abs(z)) + P.swing) * mix(0.35, 1, smoothstep(-0.05, 0.15, e)),
     0, 1,
   );
 }
 
-/** Moisture, 0 (arid) .. 1 (soaked). */
-export function moisture(P: PackedStack, x: number, y: number, z: number, px: number): number {
+/** Moisture, 0 (arid) .. 1 (soaked). `e` is the elevation: with long days the high inland is drier. */
+export function moisture(P: PackedStack, x: number, y: number, z: number, px: number, e: number): number {
   const n = fb(x * 2.3 + 5, y * 2.3 + 5, z * 2.3 + 5, 5, 0.5, 2, ((P.seed | 0) + 77) >>> 0, 2.3 * px, 1) * 1.6 * 0.5 + 0.5;
   const lat = Math.asin(clamp(z, -1, 1));
-  const band = 0.5 + 0.4 * Math.cos(lat * 6);
-  return clamp(mix(n, band, 0.4) + P.wet, 0, 1);
+  const band = 0.5 + 0.4 * Math.cos(lat * P.bands);
+  return clamp(mix(n, band, 0.4) + P.wet - P.dry * smoothstep(0, 0.3, e), 0, 1);
 }

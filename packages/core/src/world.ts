@@ -4,7 +4,7 @@
  * the same world every time.
  */
 
-import { cleanAnnotations, type Annotations } from './annotations';
+import { ANNOTATION_LIMITS, cleanAnnotations, type AnnotationCuts, type Annotations } from './annotations';
 import { SIMULATOR_VERSION, cleanSim, type SimSettings } from './simulation';
 
 /** 0.1.0 was milestone 1a (file format 0); 0.2.0 is milestone 1b (file format 1). Kept in step with the package versions. */
@@ -80,6 +80,17 @@ export const BLEND_HELP: Record<BlendMode, string> = {
 
 export const MASKS = ['none', 'equator', 'poles', 'inland', 'north', 'south', 'layer'] as const;
 export type Mask = (typeof MASKS)[number];
+/** One line on where each mask lets a layer act, for the layer card. */
+export const MASK_HELP: Record<Mask, string> = {
+  none: 'The layer acts over the whole planet.',
+  equator: 'Strongest at the equator, fading to nothing at the poles.',
+  poles: 'Only towards the poles.',
+  inland:
+    'Only on land, fading out at the shore. A layer that shapes the land reads the land as the layers above it have left it; a distorter or a colour layer reads the finished land (for a distorter, the land as it stands without the inland-only distorters), the same for the height and for the colours.',
+  north: 'Only north of the equator.',
+  south: 'Only south of the equator.',
+  layer: 'Where another layer is bright: its pattern, its height image or, for a colour layer, its picture’s brightness.',
+};
 export const MASK_LABELS: Record<Mask, string> = {
   none: 'Everywhere',
   equator: 'Equator',
@@ -166,6 +177,27 @@ export function greyFromUrl(image: LayerImage): Uint8Array | null {
   for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
   return out;
 }
+
+/** The picture a layer is showing or reading now, or null: a picture of a kind the layer no longer uses does not count. */
+export function usedImage(l: Pick<Layer, 'type' | 'role' | 'colourBy' | 'image'>): LayerImage | null {
+  return l.image && l.image.kind === imageKindFor(l) ? l.image : null;
+}
+/**
+ * The different pictures a stack uses. Layers that hold the same picture share one, whether they hold the very same
+ * object (a duplicated layer) or equal copies (the same layers after the file was saved and opened again).
+ */
+export function stackPictures(stack: readonly Layer[]): LayerImage[] {
+  const seen = new Map<string, LayerImage>();
+  for (const l of stack) {
+    const im = usedImage(l);
+    if (!im) continue;
+    const key = `${im.kind}|${im.w}|${im.h}|${im.url}`;
+    if (!seen.has(key)) seen.set(key, im);
+  }
+  return [...seen.values()];
+}
+/** How many different pictures a stack uses, to hold against `MAX_IMAGES`. */
+export const pictureCount = (stack: readonly Layer[]): number => stackPictures(stack).length;
 
 /** The kind of picture a layer uses, if any. */
 export function imageKindFor(l: Pick<Layer, 'type' | 'role' | 'colourBy'>): LayerImage['kind'] | null {
@@ -271,8 +303,49 @@ export function sunWarmth(sun: number): number {
  * and the body's own temperature offset. `packStack` uses this, so the terrain
  * worker and the shader follow the sky without knowing about it.
  */
-export function climateInputs(body: Pick<Body, 'temp' | 'tilt' | 'sky'>): { tilt: number; temp: number } {
-  return { tilt: body.tilt, temp: Math.min(1, Math.max(-1, body.temp + sunWarmth(body.sky.sun))) };
+export function climateInputs(body: Pick<Body, 'temp' | 'tilt' | 'sky'>): ClimateInputs {
+  const sky = body.sky;
+  // Past TILT_FULL the poles get as much of the year's sun as the equator, and then more: the fall of temperature
+  // towards the poles flattens (it is level near 80 degrees) and turns round, while the equator cools.
+  const over = Math.min(1, Math.max(0, (sky.tiltDeg - TILT_FULL) / (90 - TILT_FULL)));
+  // Doublings of the day and of the year away from Earth's. Zero at 24 hours and 365 days, so such a planet is unchanged.
+  const day = Math.log2(Math.max(sky.dayHours, 1e-6) / EARTH_DAY);
+  const year = Math.log2(Math.max(sky.yearDays, 1e-6) / EARTH_YEAR);
+  const longDay = Math.min(1, Math.max(0, day / 8));
+  return {
+    tilt: body.tilt,
+    temp: Math.min(1, Math.max(-1, body.temp + sunWarmth(sky.sun) - 0.4 * over)),
+    flat: 1.05 * over,
+    // A fast spin breaks the air into more, narrower belts of rain and dry; a slow one leaves a wet equator and dry poles.
+    bands: Math.min(14, Math.max(2, 6 * Math.pow(2, -day * 0.25))),
+    // Long days and nights: the land bakes and freezes in turn, and less rain reaches far inland.
+    dry: 0.14 * longDay,
+    swing: 0.07 * longDay,
+    // Seasons are as deep as the tilt makes them and last as long as the year: long winters are hard on the land
+    // away from the equator, and a short year evens them out.
+    harsh: Math.min(0.35, 0.5 * (Math.min(90, Math.max(0, sky.tiltDeg)) / 90) * Math.min(1, Math.max(-1, year / 5))),
+  };
+}
+const EARTH_DAY = 24, EARTH_YEAR = 365;
+/**
+ * What the generator's climate reads. `tilt` and `temp` are the two it has always read. The rest are zero (and
+ * `bands` is 6) for an Earth-like day, year and a tilt of 60 degrees or less, which leaves the climate as it was.
+ */
+export interface ClimateInputs {
+  /** 0 to 1: how far the tilt softens the fall of temperature towards the poles. */
+  tilt: number;
+  /** Added to every temperature: the body's own offset, the sunlight, and the cooler equator of a steep tilt. */
+  temp: number;
+  /** More softening of the fall towards the poles, for tilts past 60 degrees. Past about 0.85 the poles are the warmer end. */
+  flat: number;
+  /** How many belts of rain and dry lie between the poles: the moisture pattern's frequency along latitude. */
+  bands: number;
+  /** Taken off the moisture of land, more the higher (and so further inland) it lies. */
+  dry: number;
+  /** Taken off the temperature of land everywhere: the cost of long days and nights. */
+  swing: number;
+  /** Taken off the temperature of land away from the equator: the cost of long seasons. Below zero it is added. */
+  harsh: number;
 }
 
 export interface Body {
@@ -433,6 +506,19 @@ export function cleanName(v: unknown, def: string): string {
 interface Found {
   /** Bodies that had more layers than a body can hold, with how many each had. */
   cut: { name: string; layers: number }[];
+  /** Layers whose picture could not be read and was left out, by name. */
+  badPictures: string[];
+  /** Bodies whose layers use more different pictures than a body can show, with how many. */
+  manyPictures: { name: string; pictures: number }[];
+  /** Lists that were longer than the app keeps: what they hold, how many there were and how many are kept. */
+  over: { what: string; had: number; kept: number }[];
+  /** Lists of marks that were cut, counted over the whole file. */
+  marks: AnnotationCuts;
+}
+/** The first `max` entries of a list from the file, with a note in `found` when there were more. */
+function capped(list: unknown[], max: number, what: string, found: Found): unknown[] {
+  if (list.length > max) found.over.push({ what, had: list.length, kept: max });
+  return list.slice(0, max);
 }
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 /** An entry of a list in the file. Anything but an object means the file is damaged: it is not turned into a default. */
@@ -460,17 +546,22 @@ function cleanImage(raw: unknown): LayerImage | null {
     // Exactly one byte per pixel, or the worker and the shader would read different pictures.
     if (!r.url.startsWith(GREY_PREFIX) || r.url.length !== GREY_PREFIX.length + 4 * Math.ceil((w * h) / 3)) return null;
     if (!/^[A-Za-z0-9+/]*={0,2}$/.test(r.url.slice(GREY_PREFIX.length))) return null;
+    // The length of the text can be right while the bytes are not (padding left off): decode it as the generator will.
+    if (!greyFromUrl({ kind, w, h, url: r.url })) return null;
   } else if (r.url.length > COLOUR_URL_MAX || !COLOUR_URL.test(r.url)) return null;
   return { kind, w, h, url: r.url };
 }
 
-function cleanLayer(raw: unknown, i = 0): Layer {
+function cleanLayer(raw: unknown, i = 0, found?: Found): Layer {
   const r = entry(raw, `layer ${i + 1}`);
   const d = LAYER_DEFAULTS;
   const role = pick(r.role, ROLES, d.role);
   const type = pick(r.type, NOISE_TYPES, d.type);
   const colourBy = pick(r.colourBy, COLOUR_SOURCES, d.colourBy);
   const image = cleanImage(r.image);
+  const wants = imageKindFor({ role, type, colourBy });
+  // Only a picture the layer would have shown is worth a word; one left behind by an older version is dropped quietly.
+  if (found && !image && isRecord(r.image) && wants && (r.image.kind === wants || r.image.kind === undefined)) found.badPictures.push(cleanName(r.name, d.name));
   return {
     role,
     reach: pick(r.reach, REACHES, d.reach),
@@ -487,7 +578,7 @@ function cleanLayer(raw: unknown, i = 0): Layer {
     mid: r.mid === undefined ? d.mid : r.mid === true,
     shade: r.shade === undefined ? d.shade : r.shade === true,
     // A picture of the wrong kind for what the layer does is dropped.
-    image: image && image.kind === imageKindFor({ role, type, colourBy }) ? image : null,
+    image: image && image.kind === wants ? image : null,
     name: cleanName(r.name, d.name),
     type,
     blend: pick(r.blend, BLEND_MODES, d.blend),
@@ -502,17 +593,26 @@ function cleanLayer(raw: unknown, i = 0): Layer {
     contrast: num(r.contrast, d.contrast, 0.1, 4),
     offset: num(r.offset, d.offset, -1, 1),
     mute: r.mute === true,
-    // Solo is for looking at one shaping layer on its own; a colour layer has no solo.
-    solo: r.solo === true && role !== 'colour',
+    // Solo is for looking at one shaping layer on its own; a distorter or a colour layer has no solo.
+    solo: r.solo === true && role === 'height',
   };
 }
 
 /** Rules that span the stack: a layer mask must point at another layer that is there. */
-function cleanStack(raw: unknown[]): Layer[] {
-  const stack = raw.slice(0, MAX_LAYERS).map((l, i) => cleanLayer(l, i));
+function cleanStack(raw: unknown[], found?: Found): Layer[] {
+  const stack = raw.slice(0, MAX_LAYERS).map((l, i) => cleanLayer(l, i, found));
+  // Layers that hold the same picture share one object again, as they did before the file was saved.
+  const shared = new Map<string, LayerImage>();
+  for (const l of stack) {
+    if (!l.image) continue;
+    const key = `${l.image.kind}|${l.image.w}|${l.image.h}|${l.image.url}`;
+    const first = shared.get(key);
+    if (first) l.image = first;
+    else shared.set(key, l.image);
+  }
   stack.forEach((l, i) => {
     if (l.mask !== 'layer') l.maskLayer = -1;
-    else if (l.maskLayer < 0 || l.maskLayer >= stack.length || l.maskLayer === i) {
+    else if (!canMaskBy(stack, i, l.maskLayer)) {
       l.mask = 'none';
       l.maskLayer = -1;
     }
@@ -537,19 +637,35 @@ function cleanSky(raw: unknown, tilt: unknown): Sky {
 /** Hands out ids that are unique in one file, repairing missing and repeated ones. */
 class Ids {
   private seen = new Set<string>();
+  /** Ids from the file that could not be kept as they were, and what each became. */
+  readonly renamed = new Map<string, string>();
   take(raw: unknown, prefix: string): string {
-    let id = typeof raw === 'string' && raw.length ? raw.slice(0, 80) : '';
+    const asked = typeof raw === 'string' && raw.length ? raw.slice(0, 80) : '';
+    // The app's own lists use ids that start with RESERVED_ID: one in a file is given another.
+    let id = asked.startsWith(RESERVED_ID) ? '' : asked;
     for (let n = this.seen.size + 1; !id || this.seen.has(id); n++) id = `${prefix}-${n}`;
+    if (asked && id !== asked && !this.seen.has(asked)) this.renamed.set(asked, id);
     this.seen.add(id);
     return id;
   }
+  /** The id a reference in the file now stands for. */
+  now(raw: unknown): unknown {
+    return typeof raw === 'string' ? (this.renamed.get(raw) ?? raw) : raw;
+  }
 }
+/**
+ * No star system, body or portal has an id that starts with this. The app's lists keep it for their own rows (the
+ * world itself, the list of planes), which sit beside the world's entries and must never be mistaken for one.
+ */
+export const RESERVED_ID = '@';
 
 function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, found: Found, parent?: Body): Body {
   const r = entry(raw, `${kind} ${i + 1}`);
   const name = cleanName(r.name, `${KIND_LABELS[kind]} ${i + 1}`);
-  const stack = Array.isArray(r.stack) ? cleanStack(r.stack) : [];
+  const stack = Array.isArray(r.stack) ? cleanStack(r.stack, found) : [];
   if (Array.isArray(r.stack) && r.stack.length > MAX_LAYERS) found.cut.push({ name, layers: r.stack.length });
+  const pictures = pictureCount(stack);
+  if (pictures > MAX_IMAGES) found.manyPictures.push({ name, pictures });
   const sky = cleanSky(r.sky, r.tilt);
   if (parent) {
     sky.yearDays = parent.sky.yearDays;
@@ -573,13 +689,13 @@ function cleanBody(raw: unknown, i: number, kind: BodyKind, ids: Ids, found: Fou
     stack,
     sky,
     orbitDays: num(r.orbitDays, 28, SKY_LIMITS.orbitDays[0], SKY_LIMITS.orbitDays[1]),
-    note: typeof r.note === 'string' ? r.note.slice(0, 2000) : '',
+    note: typeof r.note === 'string' ? clipText(r.note, 2000) : '',
     moons: [],
-    annotations: cleanAnnotations(r.annotations),
+    annotations: cleanAnnotations(r.annotations, found.marks),
   };
   if (r.sim !== undefined) body.sim = cleanSim(r.sim, body.seed);
   if (kind === 'planet' && Array.isArray(r.moons)) {
-    body.moons = r.moons.slice(0, LIMITS.moons).map((m, k) => cleanBody(m, k, 'moon', ids, found, body));
+    body.moons = capped(r.moons, LIMITS.moons, `moons of “${name}”`, found).map((m, k) => cleanBody(m, k, 'moon', ids, found, body));
   }
   return body;
 }
@@ -591,14 +707,22 @@ function cleanSystem(raw: unknown, i: number, ids: Ids, found: Found): StarSyste
     id: ids.take(r.id, 'system'),
     name: cleanName(r.name, `System ${i + 1}`),
     star: { name: cleanName(star.name, 'Sun'), kind: pick(star.kind, STAR_KINDS, 'yellow') },
-    bodies: Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, k) => cleanBody(b, k, 'planet', ids, found)) : [],
+    bodies: Array.isArray(r.bodies) ? capped(r.bodies, LIMITS.planets, 'planets in one system', found).map((b, k) => cleanBody(b, k, 'planet', ids, found)) : [],
   };
 }
 
 /** Turn a world into the text of a .fantasim file, stamped with this app's versions. */
 export function serializeWorld(world: WorldFile, now: Date = new Date()): string {
+  // A picture a layer no longer uses (it was switched to a pattern or to one colour) is not written out.
+  const lean = (b: Body): Body => {
+    const stack = b.stack.some((l) => l.image && !usedImage(l)) ? b.stack.map((l) => (l.image && !usedImage(l) ? { ...l, image: null } : l)) : b.stack;
+    const moons = b.moons.map(lean);
+    return stack === b.stack && moons.every((m, i) => m === b.moons[i]) ? b : { ...b, stack, moons };
+  };
   const out: WorldFile = {
     ...world,
+    systems: world.systems.map((s) => ({ ...s, bodies: s.bodies.map(lean) })),
+    planes: world.planes.map(lean),
     format: 'fantasim',
     formatVersion: FORMAT_VERSION,
     app: APP_VERSION,
@@ -644,30 +768,31 @@ export function readWorld(text: string): ReadWorld {
   if (version > FORMAT_VERSION) {
     throw new WorldFileError(`This world was saved by a newer Fantasim (file format ${version}). Update the app to open it.`);
   }
-  const found: Found = { cut: [] };
+  const found: Found = { cut: [], badPictures: [], manyPictures: [], over: [], marks: { groups: 0, items: 0, points: 0, tags: 0 } };
   const ids = new Ids();
   let systems: StarSystem[];
   let planes: Body[] = [];
   let currentRaw: unknown = r.current;
   if (version < 1) {
     // Version 0 was a flat list of planets: they become the planets of one star system.
-    const bodies = Array.isArray(r.bodies) ? r.bodies.slice(0, LIMITS.planets).map((b, i) => cleanBody(b, i, 'planet', ids, found)) : [];
+    const bodies = Array.isArray(r.bodies) ? capped(r.bodies, LIMITS.planets, 'planets', found).map((b, i) => cleanBody(b, i, 'planet', ids, found)) : [];
     systems = bodies.length
-      ? [{ id: ids.take('system-1', 'system'), name: `${bodies[0].name} system`, star: { name: 'Sun', kind: 'yellow' }, bodies }]
+      ? [{ id: ids.take('system-1', 'system'), name: clipText(bodies[0].name, MAX_NAME - 7).trimEnd() + ' system', star: { name: 'Sun', kind: 'yellow' }, bodies }]
       : [];
     currentRaw = bodies[Math.round(num(r.current, 0, 0, Math.max(0, bodies.length - 1)))]?.id;
   } else {
-    systems = Array.isArray(r.systems) ? r.systems.slice(0, LIMITS.systems).map((s, i) => cleanSystem(s, i, ids, found)) : [];
-    planes = Array.isArray(r.planes) ? r.planes.slice(0, LIMITS.planes).map((b, i) => cleanBody(b, i, 'plane', ids, found)) : [];
+    systems = Array.isArray(r.systems) ? capped(r.systems, LIMITS.systems, 'star systems', found).map((s, i) => cleanSystem(s, i, ids, found)) : [];
+    planes = Array.isArray(r.planes) ? capped(r.planes, LIMITS.planes, 'planes', found).map((b, i) => cleanBody(b, i, 'plane', ids, found)) : [];
   }
+  if (version >= 1) currentRaw = ids.now(currentRaw);
   const all = [...systems.flatMap((s) => s.bodies.flatMap((p) => [p, ...p.moons])), ...planes];
-  if (!all.length) throw new WorldFileError('This world file has no planets in it.');
+  if (!all.length) throw new WorldFileError('This world file is empty: it has no planets, moons or planes in it.');
   const known = new Set(all.map((b) => b.id));
   const isPlane = new Set(planes.map((b) => b.id));
   const portals: Portal[] = [];
-  for (const raw of Array.isArray(r.portals) ? r.portals.slice(0, LIMITS.portals) : []) {
+  for (const raw of Array.isArray(r.portals) ? capped(r.portals, LIMITS.portals, 'portals', found) : []) {
     if (!isRecord(raw)) continue;
-    const p = raw;
+    const p: Record<string, unknown> = { ...raw, plane: ids.now(raw.plane), to: ids.now(raw.to) };
     // A portal whose ends are gone is dropped rather than left pointing at nothing.
     if (typeof p.plane !== 'string' || typeof p.to !== 'string') continue;
     if (!isPlane.has(p.plane) || !known.has(p.to) || p.plane === p.to) continue;
@@ -677,6 +802,19 @@ export function readWorld(text: string): ReadWorld {
   const warnings = found.cut.map(
     (c) => `${all.length === 1 ? 'It' : `“${c.name}”`} had ${c.layers} layers; Fantasim keeps the first ${MAX_LAYERS}.`,
   );
+  for (const o of found.over) warnings.push(`The file had ${o.had} ${o.what}; Fantasim keeps the first ${o.kept}.`);
+  const M = found.marks, AL = ANNOTATION_LIMITS;
+  if (M.items) warnings.push(`A map had more than ${AL.items} marks; the first ${AL.items} are kept.`);
+  if (M.groups) warnings.push(`A map had more than ${AL.groups} groups of marks; the first ${AL.groups} are kept.`);
+  if (M.points) warnings.push(`${M.points === 1 ? 'A path or zone' : `${M.points} paths or zones`} had more than ${AL.points} corners; the first ${AL.points} are kept.`);
+  if (M.tags) warnings.push(`${M.tags === 1 ? 'A mark' : `${M.tags} marks`} had more than ${AL.tags} tags; the first ${AL.tags} are kept.`);
+  if (found.badPictures.length) {
+    const names = found.badPictures.slice(0, 3).map((n) => `“${n}”`).join(', ') + (found.badPictures.length > 3 ? ' and others' : '');
+    warnings.push(`The picture of ${found.badPictures.length === 1 ? 'the layer' : 'the layers'} ${names} could not be read and was left out.`);
+  }
+  for (const p of found.manyPictures) {
+    warnings.push(`${all.length === 1 ? 'It' : `“${p.name}”`} uses ${p.pictures} different pictures; a body can show ${MAX_IMAGES}, so the layers with the others show none until some are removed.`);
+  }
   const world: WorldFile = {
     format: 'fantasim',
     formatVersion: FORMAT_VERSION,
@@ -824,11 +962,49 @@ export interface PackedStack {
   temp: number;
   wet: number;
   tilt: number;
+  /** The rest of `ClimateInputs`: see there. */
+  flat: number;
+  bands: number;
+  dry: number;
+  swing: number;
+  harsh: number;
+  /** 1 when a distorter that is switched on has the mask "Inland only": the height is then worked out twice (see `rawHeight`). */
+  pre: number;
+}
+
+/** The place in `PackedStack.a` of the pattern of a colour layer that shows a picture: the picture's brightness. Only a mask reads it. */
+export const PICTURE_PATTERN = NOISE_TYPES.length;
+
+/**
+ * Whether layer `i` can take the mask "By another layer" from layer `j`. A mask reads a value at each place, bright
+ * for "let through", so the other layer must have one: any layer that shapes or bends (its pattern or height image),
+ * a colour layer coloured along a pattern (that pattern), or a colour layer that shows a picture (its brightness).
+ * A layer of one colour, or one coloured by height, latitude or climate, has no value of its own to read.
+ * The cells never see a colour picture, so its brightness can mask only another colour layer.
+ */
+export function canMaskBy(stack: readonly Layer[], i: number, j: number): boolean {
+  const me = stack[i], other = stack[j];
+  if (!me || !other || i === j) return false;
+  if (other.role !== 'colour') return true;
+  if (other.colourBy === 'pattern') return true;
+  return other.colourBy === 'image' && other.image?.kind === 'colour' && me.role === 'colour';
+}
+/** Why `canMaskBy` says no, as a sentence for the layer card. Empty when it says yes. */
+export function maskRefusal(stack: readonly Layer[], i: number, j: number): string {
+  const me = stack[i], other = stack[j];
+  if (!me || !other || i === j || canMaskBy(stack, i, j)) return '';
+  if (other.colourBy === 'image') {
+    return other.image ? 'A colour picture can mask colour layers only: the land is worked out without it.' : 'This layer has no picture yet.';
+  }
+  return other.colourBy === 'solid' ? 'A layer of one colour has no pattern to read.' : 'This layer takes its colour from the land, and has no pattern of its own to read.';
 }
 
 export function packStack(body: Body): PackedStack {
   const st = body.stack.slice(0, MAX_LAYERS);
-  const anySolo = st.some((l) => l.solo);
+  // Solo is for a layer that shapes the land. A distorter or a colour layer cannot be soloed.
+  const soloed = (l: Layer) => l.solo && (l.role ?? 'height') === 'height';
+  const anySolo = st.some(soloed);
+  let pre = 0;
   const a = new Float32Array(MAX_LAYERS * 4);
   const b = new Float32Array(MAX_LAYERS * 4);
   const c = new Float32Array(MAX_LAYERS * 4);
@@ -840,17 +1016,20 @@ export function packStack(body: Body): PackedStack {
   const images: (PackedImage | PackedPicture | null)[] = [];
   let colours = 0;
   st.forEach((l, i) => {
-    const on = !l.mute && (!anySolo || l.solo);
+    const on = !l.mute && (!anySolo || soloed(l));
     const role = Math.max(0, ROLES.indexOf(l.role ?? 'height'));
-    // A layer mask whose layer is missing acts as no mask.
-    const masked = l.mask === 'layer' && l.maskLayer >= 0 && l.maskLayer < st.length && l.maskLayer !== i;
+    // A layer mask whose layer is missing, or has nothing a mask can read, acts as no mask.
+    const masked = l.mask === 'layer' && canMaskBy(st, i, l.maskLayer);
     // A soloed layer is shown on its own, so a mask that reads the height so far (inland only) has nothing to
     // read: the layers under it are switched off. It lets the layer through everywhere while it is soloed.
-    const blind = anySolo && l.solo && l.mask === 'inland';
+    const blind = anySolo && soloed(l) && l.mask === 'inland';
     const mask = blind || (l.mask === 'layer' && !masked) ? 0 : MASKS.indexOf(l.mask);
-    a.set([NOISE_TYPES.indexOf(l.type), BLEND_MODES.indexOf(l.blend), on ? l.op : 0, l.scale], i * 4);
+    if (role === 1 && on && l.op > 0 && l.mask === 'inland') pre = 1;
+    // A colour layer that shows a picture has no pattern but the picture's own brightness, as it is.
+    const picture = role === 2 && l.colourBy === 'image';
+    a.set([picture ? PICTURE_PATTERN : NOISE_TYPES.indexOf(l.type), BLEND_MODES.indexOf(l.blend), on ? l.op : 0, l.scale], i * 4);
     b.set([l.oct, l.gain, l.lac, l.warp], i * 4);
-    c.set([l.seed, mask, l.contrast, l.offset], i * 4);
+    c.set([l.seed, mask, picture ? 1 : l.contrast, picture ? 0 : l.offset], i * 4);
     // Pictures share a few places; two layers with the same picture share one.
     let slot = 0;
     const want = l.image ? imageKindFor(l) : null;
@@ -892,5 +1071,11 @@ export function packStack(body: Body): PackedStack {
     temp: climate.temp,
     wet: body.wet,
     tilt: climate.tilt,
+    flat: climate.flat,
+    bands: climate.bands,
+    dry: climate.dry,
+    swing: climate.swing,
+    harsh: climate.harsh,
+    pre,
   };
 }
