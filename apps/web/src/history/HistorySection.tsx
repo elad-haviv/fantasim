@@ -296,13 +296,17 @@ function AddPins({ sim, onAdd }: { sim: SimSettings; onAdd: (next: SimSettings) 
     setName('');
     setNote('');
   };
-  // The settlement form closes once its pin has been placed (or placing was let go).
+  // The settlement form closes once its pin has been placed; Esc or Cancel leaves it open.
   const pinPlacing = H.placing !== null && typeof H.placing !== 'number';
-  const wasPlacing = useRef(false);
+  const placedFrom = useRef<number | null>(null);
+  const count = sim.authored.length;
   useEffect(() => {
-    if (wasPlacing.current && !pinPlacing) setForm(null);
-    wasPlacing.current = pinPlacing;
-  }, [pinPlacing]);
+    if (pinPlacing) placedFrom.current ??= count;
+    else {
+      if (placedFrom.current !== null && count > placedFrom.current) setForm(null);
+      placedFrom.current = null;
+    }
+  }, [pinPlacing, count]);
   const states = history
     ? history.states
         .map((st) => ({ id: st.id, label: `${nameOf(history, st.id)}, from year ${st.founded}` }))
