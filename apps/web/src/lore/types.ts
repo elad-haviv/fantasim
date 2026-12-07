@@ -50,6 +50,18 @@ export interface LoreEntry {
   images: string[];
   /** True if you wrote or changed anything in it (body, tags, fields, folder, images). */
   authored: boolean;
+  /** Key of its record in the world file's lore (`loreKey`), whether or not one exists yet. */
+  key?: string;
+  /** Id of the folder of yours it is in (`LoreFolder.id`), or null in its default place. */
+  folderId?: string | null;
+  /** For fields whose value names another entry: the field's name and that entry's id. */
+  fieldLinks?: Record<string, string>;
+  /** Your own fields only (a subset of `fields`), so they can be told from the simulation's. */
+  ownFields?: Record<string, string>;
+  /** False when it is not yet in the world in the year in view (it begins later). */
+  exists?: boolean;
+  /** For an entry you wrote about a thing that the history on hand does not have (not run yet, or run differently). */
+  missing?: boolean;
 }
 
 /** A line in the world graph. Wikilinks come from article text; relations come from the simulation. */
@@ -83,4 +95,12 @@ export interface LoreIndex {
   chronicle(id: string): ChronicleLine[];
   /** Entries whose article links to this one. */
   backlinks(id: string): string[];
+  /** Every link, in every year (`links` holds only those that hold in `year`, between entries that exist then). */
+  allLinks?: readonly LoreLink[];
+  /** Links from and to one entry that hold in `year`. */
+  linksOf?(id: string): { out: LoreLink[]; in: LoreLink[] };
+  /** Id of the body whose history and marks the index was built from. */
+  body?: string;
+  /** True when a history was given: without one only bodies, marks and notes are there. */
+  hasHistory?: boolean;
 }
