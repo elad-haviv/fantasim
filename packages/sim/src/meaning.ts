@@ -40,8 +40,21 @@ function givenMeaning(h: History, p: History['people'][number]): Gloss | null {
       if (n.name === p.given) return { word: n.word, meaning: n.meaning, parts: n.parts, culture: cu.id };
     }
   }
-  return null;
+  // A name borrowed from another culture (a grandparent's, from a family that married in): look in every culture.
+  let cached = borrowedCache.get(h);
+  if (!cached || cached.cultures !== h.cultures.length) {
+    const pool = new Map<string, Gloss>();
+    for (const cu of h.cultures) for (const sex of ['f', 'm'] as const) for (let slot = 0; slot < 36; slot++) {
+      const n = personName(cu.lang, `${cu.id}|${sex}|${slot}`, sex === 'f');
+      const k = `${sex}|${n.name}`;
+      if (!pool.has(k)) pool.set(k, { word: n.word, meaning: n.meaning, parts: n.parts, culture: cu.id });
+    }
+    borrowedCache.set(h, (cached = { cultures: h.cultures.length, pool }));
+  }
+  return cached.pool.get(`${p.female ? 'f' : 'm'}|${p.given}`) ?? null;
 }
+
+const borrowedCache = new WeakMap<History, { cultures: number; pool: Map<string, Gloss> }>();
 
 export interface LanguageEntry extends LanguageSummary {
   /** The culture whose language it is. */

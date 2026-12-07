@@ -435,6 +435,12 @@ function compound(lang: Language, mod: string, head: string): string {
   return lang.headFirst ? tidy(lang, b + a) : tidy(lang, a + b);
 }
 
+/** The front of both roots, in the language's order: short enough for an ending, and still both words. */
+function clipBoth(lang: Language, mod: string, head: string): string {
+  const a = clip(word(lang, mod)), b = clip(word(lang, head));
+  return tidy(lang, lang.headFirst ? b + a : a + b);
+}
+
 /** Written form, capitalised. Two-word names keep each part capitalised: "Tor Velan". */
 function written(lang: Language, parts: string[]): string {
   return parts.map((p) => cap(spell(lang, p))).join(' ');
@@ -447,10 +453,11 @@ function made(name: string, wordForm: string, meaning: string, parts: { word: st
 }
 
 /** Try keys until a name is clean and not too long. */
-function clean(lang: Language, key: string, make: (k: string) => Named): Named {
+function clean(lang: Language, key: string, make: (k: string, last: boolean) => Named | null): Named {
   let last: Named | null = null;
   for (let t = 0; t < 8; t++) {
-    const n = make(t ? `${key}#${t}` : key);
+    const n = make(t ? `${key}#${t}` : key, t === 7);
+    if (!n) continue;
     last = n;
     const words = n.word.split(' ');
     if (!banned(n.word) && words.every((w) => w.length <= 10 && !ENGLISH_SMALL.has(w.toLowerCase())) && n.word.length <= 16 && n.word.replace(/ /g, '').length >= 3) return n;
@@ -487,15 +494,22 @@ export function placeName(lang: Language, key: string): Named {
 
 /** A given name, with the language's ending for a woman or a man: "Elwena", 'fair swan'. */
 export function personName(lang: Language, key: string, female = key.includes('|f|')): Named {
-  return clean(lang, key, (k) => {
+  return clean(lang, key, (k, lastTry) => {
     const head = pick(PERSON_HEADS, 'person-head', k);
     const ends = female ? lang.fem : lang.masc;
     const end = ends.length ? pick(ends, 'person-end', k) : '';
-    const single = keyed('person-single', k) < 0.3;
+    let single = keyed('person-single', k) < 0.3;
     let mod = pick(PERSON_MODS, 'person-mod', k);
     if (mod === head) mod = 'bright';
     let w = single ? word(lang, head) : compound(lang, mod, head);
-    if (syllables(w) + syllables(end) > 3) w = word(lang, head);
+    // Too long with its ending: try another pair of roots rather than drop one and keep its meaning.
+    if (!single && syllables(w) + syllables(end) > 3) w = clipBoth(lang, mod, head);
+    if (!single && syllables(w) + syllables(end) > 3) {
+      if (!lastTry) return null;
+      single = true;
+      w = word(lang, head);
+    }
+    // A one-root name keeps the front of its root.
     if (syllables(w) + syllables(end) > 3) w = clip(w);
     w = tidy(lang, w + end);
     const parts = (single ? [head] : [mod, head]).map((c) => ({ word: cap(spell(lang, word(lang, c))), meaning: c }));
@@ -656,7 +670,11 @@ export function composeName(lang: Language, concepts: string[], ending: 'female'
   if (!cs.length || cs.some((c) => lang.lex[c] === undefined)) return null;
   let w = cs.length === 1 ? word(lang, cs[0]) : compound(lang, cs[0], cs[1]);
   const end = ending === 'female' ? lang.fem[0] ?? '' : ending === 'male' ? lang.masc.find(Boolean) ?? '' : ending === 'people' ? lang.dem : ending === 'realm' ? lang.realm : '';
-  if (end && syllables(w) + syllables(end) > 3) w = clip(w);
+  if (end && syllables(w) + syllables(end) > 3) {
+    // Keep the front of both roots, so the name still holds both meanings.
+    if (cs.length === 1) w = clip(w);
+    else w = clipBoth(lang, cs[0], cs[1]);
+  }
   w = tidy(lang, w + end);
   const text = cap(spell(lang, w));
   return made(text, text, cs.join(' '), cs.map((c) => ({ word: cap(spell(lang, word(lang, c))), meaning: c })));

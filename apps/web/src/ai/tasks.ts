@@ -6,7 +6,7 @@
  * Tasks: ask the lore, review an entry, rewrite a passage, draft an entry, names, and fields and
  * relations from an article.
  */
-import { composeName, describeLanguage, houseName, holyWord, personName, placeName, wordFor, CONCEPT_IDS, type Language, type Named } from '@fantasim/sim';
+import { composeName, describeLanguage, houseName, holyWord, peopleName, personName, placeName, wordFor, CONCEPT_IDS, type Language, type Named } from '@fantasim/sim';
 import type { LoreEntry, LoreIndex } from '../lore/types';
 import { callClaude, type CallOptions, type CallResult } from './client';
 import { checkSources, entryText, normalise, quoteFound, retrieve, type Source } from './retrieve';
@@ -210,7 +210,7 @@ export function namesWithoutModel(lang: Language, kind: NameKind, count: number,
     const k = `ai|${seed}|${kind}|${i}`;
     const n = kind === 'person-female' ? personName(lang, k, true) : kind === 'person-male' ? personName(lang, k, false)
       : kind === 'place' ? placeName(lang, k) : kind === 'house' ? houseName(lang, k) : kind === 'book' ? holyWord(lang, k)
-      : kind === 'ship' ? houseName(lang, k) : placeName(lang, k);
+      : kind === 'ship' ? houseName(lang, k) : kind === 'people' ? peopleName(lang, k) : placeName(lang, k);
     const name = wrapName(kind, n);
     if (seen.has(name)) continue;
     seen.add(name);

@@ -320,7 +320,7 @@ function NamesTab({ index, run, busy, languageOf, hasKey, selectedId }: Shared &
     <>
       <Help>Names in a culture's own language, each with its meaning. Without a key the language makes them; with one, the model picks the roots to fit your brief.</Help>
       <div className="ai-grid">
-        <label>Culture <select value={culture} onChange={(e) => setCulture(e.target.value)}>{cultures.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+        <label className="ai-wide">Culture <select value={culture} onChange={(e) => setCulture(e.target.value)}>{cultures.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
         <label>For <select value={kind} onChange={(e) => setKind(e.target.value as NameKind)}>{NAME_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
         <label>How many <input type="number" min={1} max={20} value={countText} onChange={(e) => setCountText(e.target.value)} onBlur={() => setCountText(String(count))} /></label>
       </div>

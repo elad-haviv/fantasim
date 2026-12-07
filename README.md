@@ -149,7 +149,7 @@ the word, its meaning and its roots ("Finifo", 'green wall'). A daughter people 
 or three sound changes of its own (t between vowels becomes d, a final vowel is lost, th becomes t) and a few new
 coinages, so related peoples sound related. `languageOf(history, cultureId)` describes a language for its
 encyclopaedia entry: how it sounds, its letters, syllable shape, spelling, sound changes, sample words and names. The
-land's own seas, peaks and forests are named in an older tongue that belongs to no people. Simulator `history-3`.
+land's own seas, peaks and forests are named in an older tongue that belongs to no people. A long name keeps the front of both its roots rather than drop one. Simulator `history-5`.
 
 **Keyed randomness.** No draw comes from a running sequence. Each is a hash of the seed and what the draw is about
 (the entity's id, the year, the question), so the same inputs give the same history byte for byte, running to 600 at
