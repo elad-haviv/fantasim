@@ -127,6 +127,17 @@ describe('starting peoples', () => {
     expect(cleanSim(cut).peoples).toBe(2);
   });
 
+  it('removes the first of three made-up peoples and keeps the other two as they were (#70)', () => {
+    const before = startsOf(sim);
+    const cut = withoutStart(sim, 0);
+    expect(cut.peoples).toBe(2);
+    const after = startsOf(cut);
+    for (const [i, from] of [[0, 1], [1, 2]] as const) {
+      expect(after[i]).toMatchObject({ growth: before[from].growth, climate: before[from].climate, seafaring: before[from].seafaring });
+    }
+    expect(startsOf(cleanSim(cut)).map((p) => p.growth)).toEqual([before[1].growth, before[2].growth]);
+  });
+
   it('drops definitions past a smaller count', () => {
     const three = withStart(sim, 2, { name: 'Third' });
     expect(withPeoples(three, 1).starts).toHaveLength(1);

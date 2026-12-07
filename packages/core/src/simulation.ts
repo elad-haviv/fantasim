@@ -267,8 +267,9 @@ export function addStart(sim: SimSettings, def: Partial<Omit<PeopleDef, 'id'>> =
 /** The settings without the starting people in this slot. The others keep their definitions. */
 export function withoutStart(sim: SimSettings, slot: number): SimSettings {
   if (slot < 0 || slot >= sim.peoples) return sim;
-  // The made-up peoples after it would otherwise shift into other slots and become other peoples.
-  const starts = slot < sim.starts.length ? sim.starts.slice() : defined(sim, slot);
+  // The made-up peoples after it would otherwise shift into lower slots and be made up again as other peoples,
+  // so every people up to the last is written down first.
+  const starts = defined(sim, sim.peoples - 1);
   starts.splice(slot, 1);
   return { ...sim, peoples: sim.peoples - 1, starts };
 }

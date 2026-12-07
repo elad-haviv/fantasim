@@ -705,6 +705,30 @@ describe('QA fixes', () => {
     for (const ev of h.events) if (ev.text.includes('once lost, was found again')) expect(ev.text).toMatch(/\[\[d:[a-z]+\]\], once lost, was found again\./);
   });
 
+  it('does not double the epithet when a name with one is locked (#69)', () => {
+    const h = structuredClone(long);
+    const p = h.people.find((q) => q.epithet && q.epithetYear !== null)!;
+    expect(p).toBeDefined();
+    const title = nameOf(h, p.id);
+    expect(title.endsWith(' ' + p.epithet)).toBe(true);
+    const before = nameOf(h, p.id, p.epithetYear!);
+    // Locking the name as it is shown (epithet and all) keeps every sentence as it was.
+    const said = h.events.filter((e) => e.text.includes(`[[${p.id}]]`));
+    const texts = said.map((e) => eventText(h, e));
+    setRenames(h, [{ id: 'lock', kind: 'rename', target: p.id, name: title }]);
+    expect(nameOf(h, p.id)).toBe(title);
+    expect(nameOf(h, p.id, p.epithetYear!)).toBe(before);
+    said.forEach((e, i) => {
+      expect(eventText(h, e)).toBe(texts[i]);
+      expect(eventText(h, e)).not.toContain(`${p.epithet} ${p.epithet}`);
+    });
+    // A new name of one's own keeps the epithet after it was earned, and not before.
+    setRenames(h, [{ id: 'lock', kind: 'rename', target: p.id, name: 'Zed' }]);
+    expect(nameOf(h, p.id)).toBe(`Zed ${p.epithet}`);
+    expect(nameOf(h, p.id, p.epithetYear!)).toBe('Zed');
+    for (const e of said) expect(eventText(h, e)).not.toContain(`${p.epithet} ${p.epithet}`);
+  });
+
   it('writes a found-again discovery with its id (#35)', () => {
     // Long runs with disasters lose and regain discoveries; find one in any of a few seeds.
     let seen = 0;
