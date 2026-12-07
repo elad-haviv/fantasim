@@ -1,0 +1,30 @@
+/* The world graph. Light paper, ink text; labels 13px and up, body 16px. */
+.wg { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; background: var(--paper-2); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
+.wg-bar { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-bottom: 1px solid var(--line); background: var(--paper-2); flex-wrap: wrap; }
+.wg-spacer { flex: 1; }
+.wg-search { position: relative; flex: 0 1 260px; min-width: 160px; }
+.wg-search input { width: 100%; }
+.wg-results { position: absolute; z-index: 5; top: calc(100% + 4px); left: 0; right: 0; margin: 0; padding: 4px; list-style: none; background: var(--card); border: 1px solid var(--line-2); border-radius: 6px; box-shadow: 0 6px 18px rgba(43, 33, 24, 0.16); }
+.wg-results button { display: flex; align-items: center; gap: 8px; width: 100%; border: 0; background: transparent; text-align: left; min-height: 34px; padding: 0 8px; overflow: hidden; text-overflow: ellipsis; }
+.wg-results button:hover { background: var(--paper-2); }
+.wg-colour { display: flex; align-items: center; gap: 6px; font-size: 14.5px; color: var(--grey); }
+.wg-body { display: grid; grid-template-columns: minmax(0, 1fr) 210px; min-height: 0; }
+.wg-canvas { position: relative; min-height: 0; min-width: 0; }
+.wg-canvas canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
+.wg-canvas canvas:focus-visible { outline-offset: -3px; }
+.wg-status { position: absolute; left: 10px; bottom: 8px; font-size: 13.5px; color: var(--grey); background: rgba(250, 246, 236, 0.9); padding: 2px 8px; border-radius: 4px; pointer-events: none; max-width: calc(100% - 20px); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wg-legend { border-left: 1px solid var(--line); padding: 10px 10px 12px; overflow-y: auto; background: var(--paper-2); }
+.wg-legend h3 { font-size: 16px; margin-bottom: 6px; }
+.wg-legend ul { list-style: none; margin: 0; padding: 0; }
+.wg-legend li button { display: grid; grid-template-columns: 18px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: 100%; min-height: 32px; border: 1px solid transparent; background: transparent; padding: 0 6px; text-align: left; font-size: 14.5px; }
+.wg-legend li button:hover { background: var(--card); border-color: var(--line); }
+.wg-legend li button.off { opacity: 0.5; text-decoration: line-through; }
+.wg-legend-label { overflow: hidden; text-overflow: ellipsis; }
+.wg-count { font-size: 13px; color: var(--grey); font-variant-numeric: tabular-nums; }
+.wg-glyph { flex: none; display: block; }
+.wg-showall { margin-top: 8px; width: 100%; }
+.wg-key { margin-top: 12px; font-size: 13px; color: var(--grey); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.wg-line { display: inline-block; width: 22px; height: 0; border-top: 2px solid rgba(150, 128, 92, 0.7); }
+.wg-dash { border-top: 2px dashed #1f5fa8; margin-left: 6px; }
+.wg-compact .wg-body { grid-template-columns: minmax(0, 1fr) 170px; }
+.wg-compact .wg-search { flex-basis: 180px; }
