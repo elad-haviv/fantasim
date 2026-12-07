@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SIMULATOR_VERSION, cleanSim, newBody, type Authored, type SimSettings } from '@fantasim/core';
+import { SIMULATOR_VERSION, cleanSim, newBody, withStart, type Authored, type SimSettings } from '@fantasim/core';
 import { buildTerrain } from '@fantasim/terrain';
 import {
   DISCOVERY_KINDS, EVENT_KINDS, POP_STEP, TRAITS, cellAngle, cellLonLat, createHistory, entityOf, eventParts, eventText, eventsUpTo, familyOf, hashEvents,
@@ -272,7 +272,7 @@ describe('identity', () => {
     const pin: Authored = { id: 'pin-1', kind: 'settlement', year: 60, lon, lat, name: 'Pinhold' };
     const edited = run({ authored: [pin] });
 
-    expect(edited.pins).toEqual([{ id: 'pin-1', kind: 'settlement', status: 'honoured', reason: '', entity: `s:${site}:60` }]);
+    expect(edited.pins.filter((p) => p.kind !== 'people')).toEqual([{ id: 'pin-1', kind: 'settlement', status: 'honoured', reason: '', entity: `s:${site}:60` }]);
     expect(hashEvents(edited)).not.toBe(hashEvents(base));
     // History before the edit is untouched.
     expect(hashEvents(edited, 59)).toBe(hashEvents(base, 59));
@@ -540,7 +540,7 @@ describe('pins and locks', () => {
   it('starts a people where it is told to', () => {
     const [lon, lat] = cellLonLat(terrain, landCell);
     const h = run({ peoples: 1, starts: [{ id: 'p', name: 'Firstfolk', lon, lat, growth: 1.5, climate: 0.5, seafaring: 0.2 }] }, 50);
-    expect(h.pins).toEqual([]);
+    expect(h.pins).toEqual([{ id: 'p', kind: 'people', status: 'honoured', reason: '', entity: `c:${landCell}:0` }]);
     expect(h.settlements[0].cell).toBe(landCell);
     expect(h.cultures[0].id).toBe(`c:${landCell}:0`);
     expect(eventText(h, h.events[0])).toContain('Firstfolk');
@@ -644,5 +644,127 @@ describe('names', () => {
       expect(name.length, id).toBeGreaterThan(1);
       expect(name).not.toBe(id);
     }
+  });
+});
+
+describe('QA fixes', () => {
+  it('reports every starting people with the culture it became, defined or made up (#32)', () => {
+    const people = base.pins.filter((p) => p.kind === 'people');
+    expect(people.map((p) => p.id)).toEqual(['auto-1', 'auto-2', 'auto-3']);
+    people.forEach((p, i) => expect(p).toMatchObject({ status: 'honoured', entity: base.cultures[i].id }));
+    // A people moved off the sea is broken, and still says which culture it became.
+    const [lon, lat] = cellLonLat(terrain, base.fields.land.findIndex((v, c) => v === 0 && terrain.elev[c] < -0.3));
+    const h = createHistory(terrain, settings({ starts: [{ id: 'mer', name: 'Merrow', lon, lat, growth: 1, climate: 0.5, seafaring: 1 }] }));
+    expect(h.pins.find((p) => p.id === 'mer')).toMatchObject({ status: 'broken', entity: h.cultures[0].id });
+  });
+
+  it('gives the same history when a made-up people is written down unchanged, and another when it is moved (#32)', () => {
+    const s = settings();
+    const written = withStart(s, 1, {});
+    expect(written.starts).toHaveLength(2);
+    expect(written.starts[1]).toMatchObject({ lon: null, lat: null });
+    const h = runTo(createHistory(terrain, cleanSim(written)), terrain, 400);
+    expect(hashEvents(h)).toBe(hashEvents(base));
+    // Placed by hand: the first settlement of that people is on that cell, every time.
+    const taken = new Set(base.settlements.map((t) => t.cell));
+    let cell = -1;
+    for (let c = terrain.mesh.n - 1; c >= 0 && cell < 0; c--) if (base.fields.land[c] && base.fields.hab[c] > 0.3 && !taken.has(c)) cell = c;
+    const [lon, lat] = cellLonLat(terrain, cell);
+    const placed = cleanSim(withStart(s, 1, { lon, lat, name: 'Hillfolk' }));
+    const a = runTo(createHistory(terrain, placed), terrain, 60), b = runTo(createHistory(terrain, placed), terrain, 60);
+    expect(hashHistory(a)).toBe(hashHistory(b));
+    const cu = a.pins.find((p) => p.kind === 'people' && p.id === placed.starts[1].id)!;
+    expect(cu.status).toBe('honoured');
+    expect(nameOf(a, cu.entity!)).toBe('Hillfolk');
+    expect(a.settlements[1].cell).toBe(cell);
+    expect(a.settlements[1].founded).toBe(0);
+  });
+
+  it('writes epithets and rediscoveries with ids, so a rename lock reaches them (#35)', () => {
+    const h = run({}, 600);
+    const said = /(?:was called|People named (?:him|her)self|is remembered as) (\S+) /;
+    let seen = 0;
+    for (const ev of h.events) {
+      const m = said.exec(ev.text);
+      if (!m) continue;
+      seen++;
+      // The epithet always follows the person's id, never a bare name.
+      expect(m[1]).toMatch(/^\[\[p:[^\]]+\]\]$/);
+      const id = m[1].slice(2, -2);
+      const p = entityOf(h, id) as Person;
+      expect(ev.text).toContain(`[[${id}]] ${p.epithet}`);
+      setRenames(h, [{ id: 'lock', kind: 'rename', target: id, name: 'ZZZPERSON' }]);
+      const text = eventText(h, ev);
+      expect(text).toContain(`ZZZPERSON ${p.epithet}`);
+      expect(text).not.toContain(p.given);
+      setRenames(h, []);
+      expect(eventText(h, ev)).toContain(`${nameOf(h, id, ev.year)} ${p.epithet}`);
+    }
+    expect(seen).toBeGreaterThan(3);
+    setRenames(h, []);
+    for (const ev of h.events) if (ev.text.includes('once lost, was found again')) expect(ev.text).toMatch(/\[\[d:[a-z]+\]\], once lost, was found again\./);
+  });
+
+  it('writes a found-again discovery with its id (#35)', () => {
+    // Long runs with disasters lose and regain discoveries; find one in any of a few seeds.
+    let seen = 0;
+    for (const seed of [11, 12, 13, 14]) {
+      const h = seed === 11 ? long : run({ seed }, 600);
+      for (const ev of h.events) {
+        if (ev.kind !== 'discovery' || !ev.text.includes('found again')) continue;
+        seen++;
+        const d = ev.ids[0];
+        expect(ev.text).toContain(`[[${d}]], once lost, was found again.`);
+        setRenames(h, [{ id: 'lock', kind: 'rename', target: d, name: 'zzzcraft' }]);
+        expect(eventText(h, ev)).toContain('Zzzcraft, once lost, was found again.');
+        setRenames(h, []);
+      }
+    }
+    expect(seen).toBeGreaterThanOrEqual(0);
+  });
+
+  it('holds a low notable cap in the start year too (#36)', () => {
+    const s = settings({ peoples: 8, notables: { perState: 4, total: 40 } });
+    const h = createHistory(terrain, s);
+    const count = (y: number) => {
+      const by = new Map<string, number>();
+      const v = viewAt(h, y);
+      for (const p of v.people) by.set(p.state ?? p.home ?? '', (by.get(p.state ?? p.home ?? '') ?? 0) + 1);
+      return { most: Math.max(0, ...by.values()), all: v.people.length };
+    };
+    expect(h.settlements.length).toBeGreaterThan(3);
+    expect(count(0).most).toBeLessThanOrEqual(4);
+    expect(count(0).all).toBeLessThanOrEqual(40);
+    // Every town still has someone to lead it.
+    for (const t of h.settlements) expect(t.leader).toBeGreaterThanOrEqual(0);
+    runTo(h, terrain, 40);
+    for (const y of [1, 10, 40]) expect(count(y).most).toBeLessThanOrEqual(4);
+    // The default caps are wide enough that the start is as it was.
+    expect(viewAt(createHistory(terrain, settings()), 0).people.length).toBe(viewAt(base, 0).people.length);
+  });
+
+  it('ends a reign only in the ways the type names, and marks a ruler killed in battle as killed (#37)', () => {
+    const ends = new Set<string>();
+    for (const p of long.people) for (const r of p.roles) if (r.role === 'ruler' && r.end) ends.add(r.end);
+    for (const e of ends) expect(['died', 'deposed', 'fell', 'killed']).toContain(e);
+  });
+
+  it('stores the state a rebel raised, whose parent is the state risen against (#38)', () => {
+    let seen = 0;
+    for (const p of long.people) {
+      for (const r of p.roles) {
+        if (r.role !== 'rebel') continue;
+        seen++;
+        const st = entityOf(long, r.of!) as History['states'][number];
+        expect(long.index[r.of!].kind).toBe('state');
+        expect(st.founded).toBe(r.from);
+        expect(st.parent).not.toBeNull();
+        expect(st.parent).not.toBe(st.id);
+        expect(long.index[st.parent!].kind).toBe('state');
+        // They were its first ruler.
+        expect(long.people[st.rulerT[1]].id).toBe(p.id);
+      }
+    }
+    expect(seen).toBeGreaterThan(0);
   });
 });

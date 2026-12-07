@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   FORMAT_VERSION, SIMULATOR_VERSION, cleanSim, currentBody, defaultSim, newWorld, parseWorld, serializeWorld, simOf, simulatorChanged,
-  withAuthored, withBody, withSim, withoutAuthored,
+  withAuthored, withBody, withSim, withoutAuthored, addStart, autoPeople, renameOf, startsOf, withPeoples, withRename, withStart, withoutStart, SIM_LIMITS,
 } from '../src';
 
 describe('history settings in the world file', () => {
@@ -86,5 +86,68 @@ describe('history settings in the world file', () => {
     sim = withAuthored(sim, { id: 'a', kind: 'rename', target: 's:1:1', name: 'Two' });
     expect(sim.authored).toEqual([{ id: 'a', kind: 'rename', target: 's:1:1', name: 'Two' }]);
     expect(withoutAuthored(sim, 'a').authored).toEqual([]);
+  });
+});
+
+describe('starting peoples', () => {
+  const sim = cleanSim({ seed: 5, peoples: 3 });
+
+  it('lists every people: the defined ones, then the made-up ones', () => {
+    const list = startsOf(sim);
+    expect(list.map((p) => p.id)).toEqual(['auto-1', 'auto-2', 'auto-3']);
+    expect(list[1]).toEqual(autoPeople(5, 1));
+    expect(startsOf({ ...sim, peoples: 0 })).toEqual([]);
+  });
+
+  it('writes down the peoples before the one edited, as they were, and survives cleaning', () => {
+    const next = withStart(sim, 1, { name: 'Velari', lon: 20, lat: -10 });
+    expect(next.peoples).toBe(3);
+    expect(next.starts).toHaveLength(2);
+    expect(next.starts[0]).toEqual({ ...autoPeople(5, 0), id: next.starts[0].id });
+    expect(next.starts[1]).toMatchObject({ name: 'Velari', lon: 20, lat: -10, growth: autoPeople(5, 1).growth });
+    expect(new Set(next.starts.map((p) => p.id)).size).toBe(2);
+    expect(cleanSim(next)).toEqual(next);
+    expect(startsOf(next)[2]).toEqual(autoPeople(5, 2));
+    expect(withStart(sim, 7, { name: 'x' })).toBe(sim);
+  });
+
+  it('adds up to the limit and removes one without disturbing the others', () => {
+    const more = addStart(sim, { name: 'Fourth' })!;
+    expect(more.peoples).toBe(4);
+    expect(more.starts[3].name).toBe('Fourth');
+    expect(addStart(sim)!.starts).toEqual([]);
+    expect(addStart({ ...sim, peoples: SIM_LIMITS.peoples })).toBeNull();
+    const less = withoutStart(more, 1);
+    expect(less.peoples).toBe(3);
+    expect(startsOf(less).map((p) => p.name)).toEqual(['', '', 'Fourth']);
+    // Removing a made-up people keeps the made-up ones before it as they were.
+    const cut = withoutStart(sim, 1);
+    expect(cut.peoples).toBe(2);
+    expect(cut.starts[0].growth).toBe(autoPeople(5, 0).growth);
+    expect(cleanSim(cut).peoples).toBe(2);
+  });
+
+  it('drops definitions past a smaller count', () => {
+    const three = withStart(sim, 2, { name: 'Third' });
+    expect(withPeoples(three, 1).starts).toHaveLength(1);
+    expect(cleanSim(withPeoples(three, 1)).peoples).toBe(1);
+    expect(withPeoples(three, 99).peoples).toBe(SIM_LIMITS.peoples);
+  });
+});
+
+describe('rename locks', () => {
+  const sim = cleanSim({ seed: 5 });
+  it('adds, changes and removes the lock on one entity', () => {
+    const a = withRename(sim, 's:1:0', '  Highgate ');
+    expect(renameOf(a, 's:1:0')).toMatchObject({ kind: 'rename', target: 's:1:0', name: 'Highgate' });
+    expect(withRename(a, 's:1:0', 'Highgate')).toBe(a);
+    const b = withRename(a, 's:1:0', 'Lowgate');
+    expect(b.authored).toHaveLength(1);
+    expect(renameOf(b, 's:1:0')!.name).toBe('Lowgate');
+    expect(renameOf(b, 's:1:0')!.id).toBe(renameOf(a, 's:1:0')!.id);
+    const c = withRename(withRename(b, 'st:1:0', 'Realm'), 's:1:0', '');
+    expect(c.authored.map((x) => x.kind === 'rename' && x.target)).toEqual(['st:1:0']);
+    expect(withRename(sim, 'x', ' ')).toBe(sim);
+    expect(cleanSim(b)).toEqual(b);
   });
 });

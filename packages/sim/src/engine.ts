@@ -7,7 +7,7 @@
  * every settlement every year use `hot`, an integer hash of (the entity's key, the year, the
  * question), where the entity's key is itself the hash of the seed and the entity's id.
  */
-import { NOTABLES_DEFAULT, SIMULATOR_VERSION, hash3, keyed, keyedInt, lonLatToXYZ, type Authored, type PeopleDef, type SimSettings } from '@fantasim/core';
+import { NOTABLES_DEFAULT, SIMULATOR_VERSION, autoPeople, hash3, keyed, keyedInt, lonLatToXYZ, type Authored, type PeopleDef, type SimSettings } from '@fantasim/core';
 import { nearestCell } from '@fantasim/terrain';
 import {
   CLAIM_MAX, KEY_EVERY, L, MAX_SETTLEMENTS, P, U32, context, emit, freshName, hot, keyOf, mark, techAt, where, type Ctx,
@@ -2072,7 +2072,6 @@ function applyAuthored(x: Ctx, year: number, upTo: boolean): void {
 function pinReport(x: Ctx): PinStatus[] {
   const h = x.h, live = h.live;
   const out: PinStatus[] = [];
-  for (const id of Object.keys(live.pinBroken)) if (id.startsWith('people:')) out.push({ id: id.slice(7), kind: 'people', status: 'broken', reason: live.pinBroken[id], entity: null });
   for (const a of h.settings.authored) {
     if (a.kind === 'settlement') {
       const broken = live.pinBroken[a.id], entity = live.pinEntity[a.id] ?? null;
@@ -2095,19 +2094,16 @@ function pinReport(x: Ctx): PinStatus[] {
       }
     }
   }
+  // Every starting people, in order: the culture it became, and what went wrong with its starting place if anything did.
+  for (let slot = 0; slot < h.settings.peoples; slot++) {
+    const id = (h.settings.starts[slot] ?? autoPeople(h.settings.seed, slot)).id;
+    const broken = live.pinBroken['people:' + id], entity = live.pinEntity['people:' + id] ?? null;
+    if (broken || entity) out.push({ id, kind: 'people', status: broken ? 'broken' : 'honoured', reason: broken ?? '', entity });
+  }
   return out;
 }
 
 // ---- the start ----
-
-function autoPeople(seed: number, slot: number): PeopleDef {
-  return {
-    id: `auto-${slot + 1}`, name: '', lon: null, lat: null,
-    growth: 0.8 + 0.45 * keyed(seed, 'people-growth', slot),
-    climate: 0.32 + 0.5 * keyed(seed, 'people-climate', slot),
-    seafaring: keyed(seed, 'people-sea', slot),
-  };
-}
 
 function placePeople(x: Ctx, def: PeopleDef, slot: number, homes: number[]): void {
   const h = x.h, T = x.T, f = h.fields, live = h.live, year = h.startYear;
@@ -2140,6 +2136,7 @@ function placePeople(x: Ctx, def: PeopleDef, slot: number, homes: number[]): voi
   }
   homes.push(home);
   const cu = addCulture(x, home, year, people, null, def.name);
+  live.pinEntity['people:' + def.id] = cu.id;
   const s = addSettlement(x, home, year, cu.idx, -1, 300, null, '', null);
   // Two families at the first fire: the one that led them there, and one that thinks it could have.
   const a = newcomer(x, s, year, 'first', { charisma: 10, courage: 6 }, 28, 14);
@@ -2218,6 +2215,8 @@ export function createHistory(T: SimTerrain, settings: SimSettings): History {
   const homes: number[] = [];
   for (let slot = 0; slot < own.peoples; slot++) placePeople(x, own.starts[slot] ?? autoPeople(own.seed, slot), slot, homes);
   applyAuthored(x, own.startYear, true);
+  // The caps hold in the start year too: a first camp can bring more people by name than a low cap allows.
+  holdCaps(x, own.startYear);
   recomputeClaims(x, own.startYear);
   rebuildNeighbours(x);
   pushStats(x);

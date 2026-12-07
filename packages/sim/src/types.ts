@@ -212,7 +212,10 @@ export interface RoleSpan {
   from: number;
   /** Null while it lasts. */
   to: number | null;
-  /** Id of what the role is about: the state ruled, the town led or founded, the faith taught, the discovery made. */
+  /**
+   * Id of what the role is about: the state ruled, the town led or founded, the faith taught, the discovery made.
+   * For a rebel it is the new state they raised, not the one they rose against: that one is the new state's `parent`.
+   */
   of: string | null;
   /** For a reign: how it ended. */
   end?: 'died' | 'deposed' | 'fell' | 'killed';
@@ -493,8 +496,13 @@ export interface Stats {
   people: number[];
 }
 
+/**
+ * How a pin fared. The starting peoples are reported too, after the authored items, one entry each (kind
+ * `people`): `entity` is the culture the people became, and a people whose chosen place could not be used is
+ * `broken` with the reason, though the simulator has put it somewhere else.
+ */
 export interface PinStatus {
-  /** Id of the authored item. */
+  /** Id of the authored item, or of the starting people (`auto-N` for one the simulator made up). */
   id: string;
   kind: 'settlement' | 'protect' | 'people';
   /** `pending`: its year has not been reached. `broken`: it could not be made true; `reason` says why. */

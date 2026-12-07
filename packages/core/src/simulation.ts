@@ -191,7 +191,7 @@ export function cleanSim(raw: unknown, bodySeed = 1): SimSettings {
       drift: rules.drift !== false,
       breakaways: rules.breakaways !== false,
     },
-    notables: { perState: int(caps.perState, NOTABLES_DEFAULT.perState, 4, 60), total: int(caps.total, NOTABLES_DEFAULT.total, 40, 5000) },
+    notables: { perState: int(caps.perState, NOTABLES_DEFAULT.perState, 4, 60), total: int(caps.total, NOTABLES_DEFAULT.total, 40, 5000) }, // see NOTABLE_LIMITS
     authored,
   };
 }
@@ -216,3 +216,84 @@ export function withAuthored(sim: SimSettings, item: Authored): SimSettings {
 export function withoutAuthored(sim: SimSettings, id: string): SimSettings {
   return { ...sim, authored: sim.authored.filter((a) => a.id !== id) };
 }
+
+/**
+ * The starting people the simulator makes up for a slot that has no definition: how they live comes from the
+ * history seed, and their place and name are left to the simulator.
+ */
+export function autoPeople(seed: number, slot: number): PeopleDef {
+  return {
+    id: `auto-${slot + 1}`, name: '', lon: null, lat: null,
+    growth: 0.8 + 0.45 * keyed(seed, 'people-growth', slot),
+    climate: 0.32 + 0.5 * keyed(seed, 'people-climate', slot),
+    seafaring: keyed(seed, 'people-sea', slot),
+  };
+}
+
+/** Every starting people in order: the defined ones, then the ones the simulator makes up (ids `auto-N`). */
+export function startsOf(sim: SimSettings): PeopleDef[] {
+  const out: PeopleDef[] = [];
+  for (let slot = 0; slot < sim.peoples; slot++) out.push(sim.starts[slot] ?? autoPeople(sim.seed, slot));
+  return out;
+}
+
+/**
+ * The settings with every starting people up to and including `slot` written down as a definition, so one of
+ * them can be edited. A people that was made up keeps the same way of life, so nothing else about the history
+ * changes by writing it down.
+ */
+function defined(sim: SimSettings, slot: number): PeopleDef[] {
+  const starts = sim.starts.slice();
+  const seen = new Set(starts.map((p) => p.id));
+  for (let i = starts.length; i <= slot && i < sim.peoples; i++) starts.push({ ...autoPeople(sim.seed, i), id: takeId('', 'people', seen) });
+  return starts;
+}
+
+/** The settings with one starting people changed (its name, place or way of life). */
+export function withStart(sim: SimSettings, slot: number, patch: Partial<Omit<PeopleDef, 'id'>>): SimSettings {
+  if (slot < 0 || slot >= sim.peoples) return sim;
+  const starts = defined(sim, slot);
+  starts[slot] = { ...starts[slot], ...patch };
+  return { ...sim, starts };
+}
+
+/** The settings with one more starting people, placed by the simulator unless `def` says where. Null when the list is full. */
+export function addStart(sim: SimSettings, def: Partial<Omit<PeopleDef, 'id'>> = {}): SimSettings | null {
+  if (sim.peoples >= SIM_LIMITS.peoples) return null;
+  const grown = { ...sim, peoples: sim.peoples + 1 };
+  return Object.keys(def).length ? withStart(grown, grown.peoples - 1, def) : grown;
+}
+
+/** The settings without the starting people in this slot. The others keep their definitions. */
+export function withoutStart(sim: SimSettings, slot: number): SimSettings {
+  if (slot < 0 || slot >= sim.peoples) return sim;
+  // The made-up peoples after it would otherwise shift into other slots and become other peoples.
+  const starts = slot < sim.starts.length ? sim.starts.slice() : defined(sim, slot);
+  starts.splice(slot, 1);
+  return { ...sim, peoples: sim.peoples - 1, starts };
+}
+
+/** The settings with this many starting peoples. Definitions past the new count are dropped. */
+export function withPeoples(sim: SimSettings, count: number): SimSettings {
+  const peoples = Math.max(0, Math.min(SIM_LIMITS.peoples, Math.round(count)));
+  return { ...sim, peoples, starts: sim.starts.slice(0, peoples) };
+}
+
+/** The rename lock on an entity, if there is one. */
+export function renameOf(sim: SimSettings, target: string): Extract<Authored, { kind: 'rename' }> | null {
+  for (const a of sim.authored) if (a.kind === 'rename' && a.target === target) return a;
+  return null;
+}
+
+/** The settings with an entity's name locked. An empty name takes the lock off. */
+export function withRename(sim: SimSettings, target: string, name: string): SimSettings {
+  const old = renameOf(sim, target);
+  const clean = name.slice(0, SIM_LIMITS.name).trim();
+  if (!clean) return old ? withoutAuthored(sim, old.id) : sim;
+  if (old) return old.name === clean ? sim : { ...sim, authored: sim.authored.map((a) => (a === old ? { ...old, name: clean } : a)) };
+  const seen = new Set(sim.authored.map((a) => a.id));
+  return withAuthored(sim, { id: takeId('', 'lock', seen), kind: 'rename', target, name: clean });
+}
+
+/** The caps `cleanSim` keeps the notable people within. */
+export const NOTABLE_LIMITS = { perState: [4, 60], total: [40, 5000] } as const;

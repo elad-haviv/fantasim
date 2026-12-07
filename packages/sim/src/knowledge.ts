@@ -190,7 +190,7 @@ function discover(x: Ctx, s: Settlement, d: Discovery, def: Def, year: number, r
   let text: string;
   if (!again) text = `${what} ${did}. So ${L(d.id)} began.`;
   else if (d.known > 1) text = `${what} ${did}, not knowing that ${L(d.id)} was already practised in far countries.`;
-  else text = `${what} ${did}. ${cap(def.name)}, once lost, was found again.`;
+  else text = `${what} ${did}. ${L(d.id)}, once lost, was found again.`;
   const st = s.state >= 0 ? h.states[s.state] : null;
   const ids = [d.id, who.id, s.id, who.family];
   if (st) ids.push(st.id);
