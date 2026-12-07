@@ -249,7 +249,8 @@ export function App() {
             ...(olderSim ? ['This world was made with an older history simulator; running history again may tell a different story.'] : []),
             'Undo brings the last world back.',
           ].join(' '),
-          changed || olderSim,
+          // Lost pictures or cut lists are a warning too, kept on screen as long as the others.
+          changed || olderSim || warnings.length > 0,
         );
       } catch (err) {
         // No file was opened when the world kept from the last visit turns out to be unreadable: say what happened instead.
@@ -517,6 +518,17 @@ export function App() {
   useEffect(() => {
     if (prefs.workspace !== 'map') setPlacingNow(null);
   }, [prefs.workspace, setPlacingNow]);
+  // One map tool at a time: a mark tool stops placing, and placing goes back to the select tool.
+  const { tool: markTool, setTool: setMarkTool } = marks;
+  useEffect(() => {
+    if (markTool !== 'select') setPlacingNow(null);
+  }, [markTool, setPlacingNow]);
+  const placingNow = H.placing !== null;
+  useEffect(() => {
+    if (placingNow) setMarkTool('select');
+    // Only when placing begins: the tool is read, not followed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placingNow]);
   const showStarts = (H.showStarts && prefs.panel && prefs.side === 'body' && universeNode === null) || H.placing !== null;
   const mapStarts = useMemo<MapStarts | null>(
     () => (showStarts ? { points: startPoints(cleanSim(simOf(body), body.seed), H.status === 'ready' ? H.history : null, H.placing), placing: H.placing !== null, onPlace: placeStart } : null),
