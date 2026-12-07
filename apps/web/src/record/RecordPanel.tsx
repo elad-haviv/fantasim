@@ -4,7 +4,7 @@ import { PROJECTIONS, type MapStyle, type View } from '@fantasim/render';
 import { OVERLAY_INFO, isHistoryOverlay, type HistoryOverlay } from '../history/cellData';
 import { useHistory } from '../history/useHistory';
 import type { CameraKey, CameraPlan, Easing } from './camera';
-import { estimateBytes, probeSupport, type Route, type Support } from './encoders';
+import { estimateBytes, probeSupport, recorderPacing, type Route, type Support } from './encoders';
 import type { FrameHost } from './frame';
 import { recordingName, type RecordFormat } from './names';
 import { Cancelled, record } from './recorder';
@@ -65,14 +65,22 @@ const DEFAULTS: Settings = {
   overlay: true, places: null, marks: true, year: true, legend: false, title: '',
   camera: 'still', degrees: 90, start: null, end: null, easing: 'smooth', gifPalette: 'global', gifDither: true,
 };
-/** The panel's choices outlive the panel: closing and opening it again in one visit keeps them, saved camera spots included. */
-let remembered: Settings = DEFAULTS;
+/**
+ * The panel's choices outlive the panel: closing and opening it again in one visit keeps them. The title, the years
+ * and the saved camera spots belong to one body of one world (`of`): on another they start afresh.
+ */
+let remembered: { of: string; s: Settings } = { of: '', s: DEFAULTS };
+function recall(of: string): Settings {
+  const s = remembered.s;
+  if (remembered.of === of) return s;
+  return { ...s, title: '', from: null, to: null, start: null, end: null, camera: s.camera === 'path' ? 'still' : s.camera };
+}
 
 type Phase =
   | { at: 'setup' }
   | { at: 'working'; done: number; total: number; phase: 'palette' | 'frames' | 'closing'; started: number; bytes: number }
   | { at: 'done'; url: string; name: string; bytes: number; format: RecordFormat; frames: number; seconds: number; width: number; height: number; took: number }
-  | { at: 'failed'; message: string };
+  | { at: 'failed'; message: string; offers: RecordFormat[] };
 
 const FORMATS: { value: RecordFormat; label: string }[] = [
   { value: 'webm', label: 'Video (WebM)' },
@@ -113,8 +121,16 @@ function NumberBox({ value, onChange, min, max, step, id, disabled, label }: { v
 export function RecordPanel(props: RecordPanelProps) {
   const H = useHistory();
   const { host, onBusy } = props;
-  const [s, setS] = useState<Settings>(remembered);
-  const set = useCallback((patch: Partial<Settings>) => setS((old) => (remembered = { ...old, ...patch })), []);
+  const of = `${props.world.created}|${props.world.current}`;
+  const [s, setS] = useState<Settings>(() => recall(of));
+  const set = useCallback((patch: Partial<Settings>) => setS((old) => (remembered = { of, s: { ...old, ...patch } }).s), [of]);
+  // New, Open or another body while the panel is open: the last world's title, years and camera spots do not follow.
+  const shownOf = useRef(of);
+  useEffect(() => {
+    if (shownOf.current === of) return;
+    shownOf.current = of;
+    setS(recall(of));
+  }, [of]);
   const [phase, setPhase] = useState<Phase>({ at: 'setup' });
   const [support, setSupport] = useState<Support | null>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -128,7 +144,10 @@ export function RecordPanel(props: RecordPanelProps) {
   const histOverlay = isHistoryOverlay(props.overlay) ? props.overlay : null;
   const places = s.places ?? props.places;
 
-  const screen = useMemo(() => host?.screen() ?? null, [host, phase.at]); // eslint-disable-line react-hooks/exhaustive-deps
+  // The map's size on screen, read again whenever the map changes size: a resized window, or a side panel shown or hidden.
+  const [resized, setResized] = useState(0);
+  useEffect(() => host?.watch?.(() => setResized((n) => n + 1)), [host]);
+  const screen = useMemo(() => host?.screen() ?? null, [host, phase.at, resized]); // eslint-disable-line react-hooks/exhaustive-deps
   const fps = s.format === 'gif' ? Math.min(s.fps, GIF_MAX_FPS) : s.fps;
   const schedule = useMemo(
     () => frameSchedule({ from, to, yearsPerSecond: s.yearsPerSecond, fps, stillSeconds: s.stillSeconds }),
@@ -136,6 +155,9 @@ export function RecordPanel(props: RecordPanelProps) {
   );
   const asked = useMemo(() => frameSize(s.size, screen), [s.size, screen]);
   const moving = s.camera === 'spin' ? s.degrees !== 0 : s.camera === 'path';
+  // With the camera held still, one set of colours serves the whole clip: a new set for each frame would let the
+  // parts of the picture that do not change shift in colour from frame to frame.
+  const gifPalette = moving ? s.gifPalette : 'global';
   const fit = useMemo(
     () => (s.format === 'gif' ? gifFit(asked, schedule.frames, GIF_PIXEL_BUDGET * (moving ? 1 : GIF_STILL_BONUS)) : { size: asked, reduced: false, ok: true }),
     [s.format, asked, schedule.frames, moving],
@@ -191,7 +213,7 @@ export function RecordPanel(props: RecordPanelProps) {
     H.setPlaying(false);
     cancel.current = false;
     const started = performance.now();
-    setPhase({ at: 'working', done: 0, total: schedule.frames, phase: s.format === 'gif' && s.gifPalette === 'global' ? 'palette' : 'frames', started, bytes: 0 });
+    setPhase({ at: 'working', done: 0, total: schedule.frames, phase: s.format === 'gif' && gifPalette === 'global' ? 'palette' : 'frames', started, bytes: 0 });
     onBusy(true);
     let last = 0;
     try {
@@ -214,7 +236,7 @@ export function RecordPanel(props: RecordPanelProps) {
         history: span && H.fields && H.terrain ? { viewAt: H.viewAt, fields: H.fields, nbOff: H.terrain.mesh.nbOff, nb: H.terrain.mesh.nb, places, routes: places && props.routes } : null,
         marks: s.marks ? visibleAnnotations(props.marks) : [],
         caption: { year: s.year, title: s.title, legend: s.legend },
-        gif: { palette: s.gifPalette, dither: s.gifDither },
+        gif: { palette: gifPalette, dither: s.gifDither },
         cancelled: () => cancel.current,
         onProgress: (done, total, ph, bytes) => {
           // The bar is redrawn a few times a second, not for every frame.
@@ -238,7 +260,16 @@ export function RecordPanel(props: RecordPanelProps) {
       });
     } catch (err) {
       if (err instanceof Cancelled) setPhase({ at: 'setup' });
-      else setPhase({ at: 'failed', message: err instanceof Error ? err.message : String(err) });
+      else {
+        // Say which other formats can be made here, so there is somewhere to go from a failure.
+        const offers: RecordFormat[] = [];
+        for (const f of FORMATS) {
+          const r = f.value === s.format ? null : support?.[f.value];
+          if (!r || r.how === 'none') continue;
+          if (r.how !== 'mediarecorder' || (await recorderPacing(r.mime).catch(() => null))) offers.push(f.value);
+        }
+        setPhase({ at: 'failed', message: err instanceof Error ? err.message : String(err), offers });
+      }
     } finally {
       onBusy(false);
       if (wasPlaying) H.setPlaying(true);
@@ -304,9 +335,27 @@ export function RecordPanel(props: RecordPanelProps) {
         ) : (
           <div className="rec-body">
             {phase.at === 'failed' && (
-              <p className="rec-warn" role="alert">
-                The recording could not be made: {phase.message}
-              </p>
+              <div className="rec-warn" role="alert">
+                <p>The recording could not be made. {phase.message}</p>
+                {phase.offers.length > 0 && (
+                  <p className="rec-offers">
+                    <span>{phase.offers.length === 1 ? 'This format works here:' : 'These formats work here:'}</span>
+                    {phase.offers.map((f) => (
+                      <button
+                        key={f}
+                        type="button"
+                        className="rec-small"
+                        onClick={() => {
+                          set({ format: f });
+                          setPhase({ at: 'setup' });
+                        }}
+                      >
+                        {FORMATS.find((x) => x.value === f)?.label}
+                      </button>
+                    ))}
+                  </p>
+                )}
+              </div>
             )}
             <fieldset>
               <legend>Years</legend>
@@ -394,7 +443,13 @@ export function RecordPanel(props: RecordPanelProps) {
                 <>
                   <div className="rec-row">
                     <label htmlFor="rec-pal">Colours</label>
-                    <select id="rec-pal" value={s.gifPalette} onChange={(e) => set({ gifPalette: e.target.value as 'global' | 'frame' })}>
+                    <select
+                      id="rec-pal"
+                      value={gifPalette}
+                      disabled={!moving}
+                      title={moving ? undefined : 'With the camera held still, one set of colours is used for the whole clip, so the parts that do not change stay exactly as they are.'}
+                      onChange={(e) => set({ gifPalette: e.target.value as 'global' | 'frame' })}
+                    >
                       <option value="global">One set of 255 for the clip</option>
                       <option value="frame">A new set for each frame</option>
                     </select>

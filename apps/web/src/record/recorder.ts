@@ -150,7 +150,10 @@ export async function record(job: RecordJob): Promise<Blob> {
     }
     if (job.cancelled()) throw new Cancelled();
     job.onProgress(S.frames, S.frames, 'closing', sink.bytes());
-    return await sink.finish();
+    const file = await sink.finish();
+    // Whatever made it, an empty file is not a recording.
+    if (!file.size) throw new Error('The encoder gave back an empty file, so nothing was saved.');
+    return file;
   } catch (err) {
     sink?.abort();
     throw err;

@@ -289,7 +289,10 @@ export function MapView(props: MapProps) {
         target.width = size.width;
         target.height = size.height;
       }
-      const c = target.getContext('2d')!;
+      // The frames are read back one after another (for a GIF, every one). Asked for from the start, the canvas is kept
+      // in memory throughout; otherwise the browser moves it there part way through a clip, and text and lines are
+      // drawn a shade differently from that frame on.
+      const c = target.getContext('2d', { willReadFrequently: true })!;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalAlpha = 1;
       c.globalCompositeOperation = 'source-over';
@@ -329,6 +332,11 @@ export function MapView(props: MapProps) {
       },
       draw: drawFrame,
       screen: () => (el.clientWidth >= 2 && el.clientHeight >= 2 ? { width: el.clientWidth, height: el.clientHeight, dpr: Math.min(window.devicePixelRatio || 1, 2) } : null),
+      watch: (onResize) => {
+        const seen = new ResizeObserver(() => onResize());
+        seen.observe(el);
+        return () => seen.disconnect();
+      },
     };
 
     const loop = (now: number) => {

@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react';
 import {
   BLEND_HELP, BLEND_LABELS, BLEND_MODES, COLOUR_BLENDS, COLOUR_BLEND_LABELS, COLOUR_SOURCES, COLOUR_SOURCE_LABELS,
-  MASKS, MASK_LABELS, NOISE_LABELS, NOISE_TYPES, REACHES, REACH_LABELS, ROLES, ROLE_LABELS, cleanName, imageKindFor, makeLayer,
+  MASKS, MASK_HELP, MASK_LABELS, NOISE_LABELS, NOISE_TYPES, REACHES, REACH_LABELS, ROLES, ROLE_LABELS, canMaskBy, cleanName, imageKindFor, makeLayer,
+  maskRefusal,
   type Layer, type LayerImage, type NoiseType,
 } from '@fantasim/core';
 import { SIZE_MAX, SIZE_MIN, SIZE_STEP, scaleOfSize, sizeOfScale, sizeText } from './featureSize';
@@ -53,7 +54,7 @@ export const LAYER_KINDS: { id: string; title: string; text: string; top?: boole
 /** A line of plain words on what the open layer does. */
 function explain(l: Layer): string {
   if (l.role === 'distort') {
-    return 'A distorter adds no height of its own. It pushes the layers below it sideways along its pattern, so straight edges turn into bends and swirls.';
+    return 'A distorter adds no height of its own. It pushes the layers below it sideways along its pattern, so straight edges turn into bends and swirls. It has no Solo, since alone it would show nothing: turn it off and on (●) to see what it does.';
   }
   if (l.role === 'colour') {
     return l.colourBy === 'image'
@@ -65,7 +66,8 @@ function explain(l: Layer): string {
 }
 
 function subtitle(l: Layer, stack: Layer[]): string {
-  const where = l.mask === 'none' ? '' : ' · ' + (l.mask === 'layer' ? `masked by ${stack[l.maskLayer]?.name ?? 'a layer'}` : MASK_LABELS[l.mask]);
+  const at = stack.indexOf(l);
+  const where = l.mask === 'none' || (l.mask === 'layer' && !canMaskBy(stack, at, l.maskLayer)) ? '' : ' · ' + (l.mask === 'layer' ? `masked by ${stack[l.maskLayer]?.name ?? 'a layer'}` : MASK_LABELS[l.mask]);
   if (l.role === 'distort') return `Distorter · ${NOISE_LABELS[l.type]}${where}`;
   if (l.role === 'colour') {
     const from = l.colourBy === 'pattern' ? NOISE_LABELS[l.type] : COLOUR_SOURCE_LABELS[l.colourBy];
@@ -180,14 +182,17 @@ export function LayerCard(props: {
   /** Whether the layer's pattern is in use: always, except for a colour layer that takes its colour from elsewhere. */
   const patterned = !colour || l.colourBy === 'pattern';
   const noisy = patterned && NOISES.includes(l.type);
-  const others = stack.map((x, k) => ({ x, k })).filter(({ k }) => k !== i);
+  /** The layers this one's mask can read: those with a value of their own (see `canMaskBy`). */
+  const others = stack.map((x, k) => ({ x, k })).filter(({ k }) => canMaskBy(stack, i, k));
+  /** A mask left pointing at a layer that can no longer be read, say after that layer was turned into one colour. */
+  const lostMask = l.mask === 'layer' && !canMaskBy(stack, i, l.maskLayer);
   const why = explain(l);
   const picture = imageKindFor(l);
   const setMask = (mask: Layer['mask']) => {
     if (mask !== 'layer') return set({ mask, maskLayer: -1 }, 'mask');
     // Start with the layer just above, which is the one most often wanted.
     const first = others.length ? (others.filter(({ k }) => k < i).pop() ?? others[0]).k : -1;
-    set({ mask, maskLayer: l.maskLayer >= 0 && l.maskLayer !== i && l.maskLayer < stack.length ? l.maskLayer : first }, 'mask');
+    set({ mask, maskLayer: canMaskBy(stack, i, l.maskLayer) ? l.maskLayer : first }, 'mask');
   };
 
   return (
@@ -242,9 +247,11 @@ export function LayerCard(props: {
               {l.name}
             </button>
           )}
-          <span className="sub">{subtitle(l, stack)}</span>
+          <span className="sub" title={distort ? 'A distorter bends the layers below it and has no height of its own, so it cannot be shown alone: it has no Solo button. Turn it off and on (●) to see what it does.' : undefined}>
+            {subtitle(l, stack)}
+          </span>
         </div>
-        {!colour && (
+        {!colour && !distort && (
           <button type="button" className={'icon' + (l.solo ? ' on' : '')} aria-pressed={l.solo} title="Solo: show only this layer" onClick={() => set({ solo: !l.solo }, 'solo')}>
             S
           </button>
@@ -288,7 +295,7 @@ export function LayerCard(props: {
                     ]}
                   />
                   <p className="hint">
-                    {l.colourBy === 'height' && 'Low is the deepest sea, the middle is the shore, high is the highest peak.'}
+                    {l.colourBy === 'height' && (l.mid ? 'Low is the deepest sea, the middle is the shore, high is the highest peak.' : 'Low is the deepest sea, high is the highest peak; the shore falls half way between the two colours.')}
                     {l.colourBy === 'latitude' && 'Low is the equator, high is the poles.'}
                     {l.colourBy === 'temperature' && 'Low is frozen, high is hot.'}
                     {l.colourBy === 'moisture' && 'Low is dry, high is wet.'}
@@ -377,11 +384,29 @@ export function LayerCard(props: {
             </>
           )}
 
-          <Select label="Where" value={l.mask} options={stack.length > 1 || l.mask === 'layer' ? MASKS : MASKS.filter((m) => m !== 'layer')} labels={MASK_LABELS} hint="Limit the layer to part of the world" onChange={setMask} />
+          <Select
+            label="Where"
+            value={l.mask}
+            options={others.length || l.mask === 'layer' ? MASKS : MASKS.filter((m) => m !== 'layer')}
+            labels={MASK_LABELS}
+            hint={`Limit the layer to part of the world. ${MASK_LABELS[l.mask]}: ${MASK_HELP[l.mask]}`}
+            onChange={setMask}
+          />
+          {l.mask === 'inland' && (colour || distort) && (
+            <p className="hint">{distort ? 'It reads the finished land, as it stands without the inland-only distorters: the same land for the height and for the colours.' : 'It reads the finished land.'}</p>
+          )}
           {l.mask === 'layer' && (
-            <div className="row" title="This layer acts where the chosen layer’s pattern is bright (white in its small picture). A layer that is switched off still works as a mask.">
+            <div
+              className="row"
+              title="This layer acts where the chosen layer is bright: white in its small picture. Only layers with a value of their own are offered: a pattern, a height image or, for a colour layer, a colour picture’s brightness. A layer of one colour is not. A layer that is switched off still works as a mask."
+            >
               <label htmlFor={`mask-layer-${i}`}>Mask layer</label>
               <select id={`mask-layer-${i}`} value={l.maskLayer} onChange={(e) => set({ maskLayer: Number(e.target.value) }, 'maskLayer')}>
+                {lostMask && (
+                  <option value={l.maskLayer} disabled>
+                    {stack[l.maskLayer] && l.maskLayer !== i ? `${l.maskLayer + 1}. ${stack[l.maskLayer].name} (cannot be read)` : 'Choose a layer'}
+                  </option>
+                )}
                 {others.map(({ x, k }) => (
                   <option key={k} value={k}>
                     {k + 1}. {x.name}
@@ -389,6 +414,11 @@ export function LayerCard(props: {
                 ))}
               </select>
             </div>
+          )}
+          {lostMask && (
+            <p className="hint bad" role="note">
+              {maskRefusal(stack, i, l.maskLayer) || 'There is no layer for this mask to read.'} Until another is chosen, this layer acts everywhere.
+            </p>
           )}
 
           {advanced && (
@@ -417,7 +447,7 @@ export function LayerCard(props: {
                 value={l.role}
                 options={ROLES}
                 labels={ROLE_LABELS}
-                onChange={(v) => set({ role: v, ...(v === 'colour' ? { solo: false } : {}) }, 'role')}
+                onChange={(v) => set({ role: v, ...(v !== 'height' ? { solo: false } : {}) }, 'role')}
               />
             </>
           )}

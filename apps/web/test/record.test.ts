@@ -263,3 +263,62 @@ describe('GIF frames', () => {
     expect(fullPalette([[1, 2, 3]]).length).toBe(256);
   });
 });
+
+describe('a GIF file', () => {
+  const W = 48, H = 32;
+  /** A busy picture that changes a little with each frame: a gradient, a moving band and some speckle from a fixed rule. */
+  const frame = (t: number) => {
+    const px = new Uint8ClampedArray(W * H * 4);
+    for (let y = 0, p = 0; y < H; y++)
+      for (let x = 0; x < W; x++, p += 4) {
+        const band = (x + t * 3) % W < 6 ? 90 : 0;
+        px[p] = (x * 5 + band) & 255;
+        px[p + 1] = (y * 7 + ((x * 31 + y * 17) % 13)) & 255;
+        px[p + 2] = ((x ^ y) * 3 + band) & 255;
+        px[p + 3] = 255;
+      }
+    return px;
+  };
+  const make = async (shared: boolean, dither: boolean, frames = 6) => {
+    const { GifWriter } = await import('../src/record/gifWriter');
+    const { samplePixels } = await import('../src/record/gifFrames');
+    const samples = shared ? samplePixels(frame(0), 400) : null;
+    const w = new GifWriter(W, H, dither, samples);
+    let last = 0;
+    for (let t = 0; t < frames; t++) {
+      const bytes = w.frame(frame(t), 4);
+      expect(bytes).toBeGreaterThan(last);
+      last = bytes;
+    }
+    return w.finish();
+  };
+  const same = (a: Uint8Array, b: Uint8Array) => a.length === b.length && a.every((v, i) => v === b[i]);
+  it('is the same, byte for byte, each time it is made from the same frames', async () => {
+    for (const shared of [true, false])
+      for (const dither of [true, false]) {
+        const a = await make(shared, dither), b = await make(shared, dither);
+        expect(a.length).toBeGreaterThan(200);
+        expect(same(a, b)).toBe(true);
+      }
+    // Different settings do give different files, so the comparison above is not empty.
+    expect(same(await make(true, true), await make(true, false))).toBe(false);
+  });
+  it('writes nothing new for a frame that did not change, so a still picture cannot jump', async () => {
+    const { GifWriter } = await import('../src/record/gifWriter');
+    const { samplePixels } = await import('../src/record/gifFrames');
+    for (const samples of [samplePixels(frame(0), 400), null]) {
+      const w = new GifWriter(W, H, true, samples);
+      const first = w.frame(frame(0), 4);
+      const second = w.frame(frame(0), 4);
+      const third = w.frame(frame(0), 4);
+      // A frame of "the same as before" packs to very little, plus its own palette when it carries one.
+      expect(second - first).toBe(third - second);
+      expect(second - first).toBeLessThan(samples ? 200 : 200 + 768);
+    }
+  });
+  it('starts with the GIF header and ends with the trailer', async () => {
+    const file = await make(true, true, 2);
+    expect(String.fromCharCode(...file.slice(0, 6))).toBe('GIF89a');
+    expect(file[file.length - 1]).toBe(0x3b);
+  });
+});

@@ -190,67 +190,158 @@ async function webCodecsSink(format: 'webm' | 'mp4', codec: string, s: VideoSpec
   };
 }
 
+/** The recording came out empty, or the browser's recorder cannot make this kind of file. Nothing was saved. */
+export class EmptyRecording extends Error {
+  constructor(readonly format: 'webm' | 'mp4', why = 'gave back an empty file') {
+    super(`This browser’s recorder ${why} for ${format === 'webm' ? 'WebM' : 'MP4'}, so nothing was saved.`);
+  }
+}
+
 /**
- * The browser's own recorder on a canvas stream. It keeps real time, so it is paused while a frame is drawn and let
- * run for one frame's length after each: the clip's length comes out close to right, but not exact.
+ * How the browser's recorder is fed. `paced`: it is paused while a frame is drawn and let run for one frame's length
+ * after each, so the clip's length comes out close to right. `running`: it is never paused (some browsers give nothing
+ * back from a recorder that is paused and resumed), so the clip also holds the time the frames took to draw.
  */
-function mediaRecorderSink(mime: string, s: VideoSpec): FrameSink {
-  // The recorder films its own canvas, so the frame handed over can be any canvas.
+type Pacing = 'paced' | 'running';
+
+/** A recorder on a canvas of its own, with every piece of the file it hands back kept in order. */
+function canvasRecorder(mime: string, width: number, height: number, bitrate: number) {
+  // The recorder films its own canvas, so the frame handed over can be any canvas. The film canvas is kept in memory,
+  // not on the graphics card, and sits in the page (too small and faint to see): a browser may film neither a canvas
+  // that is nowhere in the page nor one it would have to read back from the card.
   const film = document.createElement('canvas');
-  film.width = s.width;
-  film.height = s.height;
-  const ctx = film.getContext('2d')!;
+  film.width = width;
+  film.height = height;
+  film.setAttribute('aria-hidden', 'true');
+  film.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1';
+  document.body.appendChild(film);
+  const ctx = film.getContext('2d', { willReadFrequently: true })!;
   const stream = (film as HTMLCanvasElement & { captureStream(fps?: number): MediaStream }).captureStream(0);
   const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
   const parts: Blob[] = [];
   let made = 0;
   let failed: Error | null = null;
-  let stopped = false;
-  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: videoBitrate(s.width, s.height, s.fps) });
+  let over = false;
+  let started = false;
+  const rec = new MediaRecorder(stream, { mimeType: mime, videoBitsPerSecond: bitrate });
   rec.ondataavailable = (e) => {
+    if (!e.data || !e.data.size) return;
     parts.push(e.data);
     made += e.data.size;
   };
   rec.onerror = () => (failed = new Error('The browser’s recorder stopped.'));
-  const frameMs = 1000 / s.fps;
-  let started = false;
+  const tidy = () => {
+    over = true;
+    track.stop();
+    film.remove();
+  };
   return {
-    async add(canvas) {
+    /** Put a frame on the film and let the recorder see it for `ms`. */
+    async frame(source: CanvasImageSource, ms: number, pacing: Pacing) {
       if (failed) throw failed;
-      ctx.drawImage(canvas, 0, 0);
+      ctx.drawImage(source, 0, 0, width, height);
       if (!started) {
-        rec.start(1000);
+        // Pieces are asked for as the clip goes, so the file does not have to arrive all at once at the end.
+        rec.start(250);
         started = true;
-      } else rec.resume();
+      } else if (rec.state === 'paused') rec.resume();
       track.requestFrame?.();
-      await wait(frameMs);
-      if (rec.state === 'recording') rec.pause();
+      await wait(ms);
+      if (pacing === 'paced' && rec.state === 'recording') rec.pause();
     },
+    /** Stop, wait for the last piece, and give the file. It may be empty: the caller checks. */
     finish() {
       return new Promise<Blob>((resolve, reject) => {
         if (failed) return reject(failed);
-        rec.onstop = () => {
-          stopped = true;
-          track.stop();
+        const done = () => {
+          clearTimeout(timer);
+          tidy();
           resolve(new Blob(parts, { type: mime.split(';')[0] }));
         };
-        if (rec.state === 'paused') rec.resume();
-        if (rec.state !== 'inactive') rec.stop();
-        else rec.onstop?.(new Event('stop'));
+        // A recorder that never says it has stopped must not leave the recording hanging.
+        const timer = setTimeout(done, 8000);
+        rec.onstop = done;
+        if (!started || rec.state === 'inactive') return done();
+        try {
+          if (rec.state === 'paused') rec.resume();
+          // The last frames are still with the recorder: ask for them, then stop, which sends one more piece.
+          rec.requestData();
+          rec.stop();
+        } catch (err) {
+          clearTimeout(timer);
+          tidy();
+          reject(err instanceof Error ? err : new Error(String(err)));
+        }
       });
     },
     abort() {
-      if (stopped) return;
-      stopped = true;
+      if (over) return;
       rec.onstop = null;
       try {
         if (rec.state !== 'inactive') rec.stop();
       } catch {
         // already stopped
       }
-      track.stop();
+      tidy();
     },
     bytes: () => made,
+  };
+}
+
+/** A few small frames through the recorder, to see whether it gives anything back when fed this way. */
+async function trial(mime: string, pacing: Pacing): Promise<boolean> {
+  let r: ReturnType<typeof canvasRecorder> | null = null;
+  try {
+    r = canvasRecorder(mime, 96, 64, 400_000);
+    const card = document.createElement('canvas');
+    card.width = 96;
+    card.height = 64;
+    const c = card.getContext('2d')!;
+    for (let i = 0; i < 5; i++) {
+      c.fillStyle = i % 2 ? '#d8c98c' : '#2c5a86';
+      c.fillRect(0, 0, 96, 64);
+      c.fillStyle = '#1b1612';
+      c.fillRect(i * 16, 20, 24, 24);
+      await r.frame(card, 50, pacing);
+      // The gap a real frame leaves while it is drawn.
+      if (pacing === 'paced') await wait(20);
+    }
+    return (await r.finish()).size > 0;
+  } catch {
+    r?.abort();
+    return false;
+  }
+}
+
+const pacings = new Map<string, Promise<Pacing | null>>();
+/** The way of feeding the browser's recorder that gives a file here, found once for each kind of file; null when none does. */
+export function recorderPacing(mime: string): Promise<Pacing | null> {
+  let p = pacings.get(mime);
+  if (!p) {
+    p = (async () => ((await trial(mime, 'paced')) ? 'paced' : (await trial(mime, 'running')) ? 'running' : null))();
+    pacings.set(mime, p);
+  }
+  return p;
+}
+
+/**
+ * The browser's own recorder on a canvas stream. It keeps real time, so the clip's length is close to right, not
+ * exact. The file is checked before it is handed over: an empty one is an error, never a finished recording.
+ */
+async function mediaRecorderSink(format: 'webm' | 'mp4', mime: string, s: VideoSpec): Promise<FrameSink> {
+  const pacing = await recorderPacing(mime);
+  if (!pacing) throw new EmptyRecording(format, 'cannot make a file');
+  const r = canvasRecorder(mime, s.width, s.height, videoBitrate(s.width, s.height, s.fps));
+  const frameMs = 1000 / s.fps;
+  return {
+    add: (canvas) => r.frame(canvas, frameMs, pacing),
+    async finish() {
+      const blob = await r.finish();
+      if (!blob.size) throw new EmptyRecording(format);
+      return blob;
+    },
+    abort: () => r.abort(),
+    bytes: () => r.bytes(),
   };
 }
 
@@ -320,5 +411,5 @@ export async function openSink(format: RecordFormat, route: Route, s: VideoSpec,
   if (route.how === 'gif') return gifSink(s, gif ?? { samples: null, dither: false, delays: [] });
   if (format === 'gif' || route.how === 'none') throw new Error(route.how === 'none' ? route.why : 'That format cannot be made here.');
   if (route.how === 'webcodecs') return webCodecsSink(format, route.codec, s);
-  return mediaRecorderSink(route.mime, s);
+  return mediaRecorderSink(format, route.mime, s);
 }
