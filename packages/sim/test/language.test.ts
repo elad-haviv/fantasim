@@ -120,7 +120,7 @@ describe('names over a long history', () => {
         expect(g, p.given).not.toBeNull();
         expect(g!.meaning).toBe(g!.parts.map((q) => q.meaning).join(' '));
         if (g!.parts.length === 2) {
-          const lang = h.cultures[h.index[g!.culture].idx].lang;
+          const lang = h.cultures[h.index[g!.culture!].idx].lang;
           const first = lang.headFirst ? g!.parts[1] : g!.parts[0];
           expect(k(p.given), `${p.given} '${g!.meaning}'`).toBe(k(first.word));
         }
