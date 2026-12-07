@@ -444,7 +444,7 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 
 /* Every part of the app has its place in the grid, so a docked panel can take a column of its own. */
 .app > .topbar { grid-row: 1; grid-column: 1 / -1; }
-.app > .main, .app > .narrative-slot { grid-row: 2; grid-column: 1; }
+.app > .main, .app > .narrative-slot, .app > .lore-slot { grid-row: 2; grid-column: 1; }
 .app > .timebar { grid-row: 3; grid-column: 1 / -1; }
 .app > .status { grid-row: 4; grid-column: 1 / -1; }
 /* The Record panel is docked at the right, beside the map or the Narrative, which make room for it: it covers no

@@ -4,6 +4,9 @@
  */
 import type { SimSettings } from '@fantasim/core';
 import type { Terrain } from '@fantasim/terrain';
+import type { Language } from './language';
+
+export type { Language, Named } from './language';
 
 /** What the simulator reads from a built planet. A whole `Terrain` from `@fantasim/terrain` fits. */
 export type SimTerrain = Pick<Terrain, 'mesh' | 'elev' | 'temp' | 'moist' | 'biome' | 'flux' | 'down' | 'rivers'>;
@@ -131,14 +134,15 @@ export interface PeopleTraits {
   seafaring: number;
 }
 
-/** The sound of a culture's names. Replaced by real languages in a later milestone. */
-export interface Sound {
-  on: string[];
-  vo: string[];
-  co: string[];
-  place: string[];
-  person: string[];
-  demonym: string;
+/**
+ * What a generated name means: the word in its language, the English, the roots it was built from,
+ * and the culture whose language it is in (null for the land's oldest tongue).
+ */
+export interface Gloss {
+  word: string;
+  meaning: string;
+  parts: { word: string; meaning: string }[];
+  culture: string | null;
 }
 
 export interface Culture {
@@ -161,7 +165,8 @@ export interface Culture {
 
   // ---- engine ----
   key: number;
-  sound: Sound;
+  /** Its language: sounds, spelling and root words. Names of its towns, people and realms come from it. */
+  lang: Language;
   hearth: number;
   lastSplit: number;
   /** Discoveries any of its towns has known, as a mask. */
@@ -555,6 +560,8 @@ export interface History {
   pins: PinStatus[];
   /** Locked names by entity id. Change it with `setRenames`; no rerun is needed. */
   renames: Record<string, string>;
+  /** What each generated name means, by entity id. Read with `meaningOf`. */
+  glosses: Record<string, Gloss>;
   /** Engine working state. */
   live: Live;
 }

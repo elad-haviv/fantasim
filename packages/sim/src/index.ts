@@ -118,3 +118,7 @@ export {
 } from './view';
 export { cellAngle, cellLonLat } from './fields';
 export { makeSound, driftSound, placeName, personName, peopleName } from './names';
+export {
+  CONCEPT_IDS, composeName, describeLanguage, driftLanguage, holyWord, houseName, makeLanguage, realmName, spell, wildWord, wordFor, type LanguageSummary,
+} from './language';
+export { languageOf, meaningOf, type LanguageEntry } from './meaning';

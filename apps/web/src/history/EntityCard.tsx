@@ -142,7 +142,7 @@ export function eventsOf(history: History, id: string, year: number, max = 60): 
 }
 
 /** A small card for the selected settlement, state, person, house, culture, faith, discovery or landmark: its facts this year and its events so far. */
-export function EntityCard({ onClose }: { onClose: () => void }) {
+export function EntityCard({ onClose, onOpenInLore }: { onClose: () => void; onOpenInLore?: (id: string) => void }) {
   const H = useHistory();
   const { history, view, selected, year } = H;
   if (!selected || !view) return null;
@@ -193,11 +193,18 @@ export function EntityCard({ onClose }: { onClose: () => void }) {
           ))}
         </dl>
       )}
-      {facts.place && (
+      {(facts.place || onOpenInLore) && (
         <div className="entity-actions">
-          <button type="button" onClick={() => H.focusOnMap(facts.place!, { zoom: 3 })}>
-            Show on the map
-          </button>
+          {facts.place && (
+            <button type="button" onClick={() => H.focusOnMap(facts.place!, { zoom: 3 })}>
+              Show on the map
+            </button>
+          )}
+          {onOpenInLore && (
+            <button type="button" onClick={() => onOpenInLore(selected)} title="Open its entry in the encyclopaedia (Lore)">
+              Open in Lore
+            </button>
+          )}
         </div>
       )}
       <NameLock id={selected} name={facts.title} className="entity-actions name-lock" />

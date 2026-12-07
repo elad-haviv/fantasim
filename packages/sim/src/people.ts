@@ -4,8 +4,8 @@
  * `engine.ts`; this file never draws from anything but the seed and the ids involved.
  */
 import { hash3, hashString, keyed, keyedInt } from '@fantasim/core';
-import { L, freshName, keyOf, mark, type Ctx } from './ctx';
-import { cap, personName, regnal, root } from './names';
+import { L, freshNamed, gloss, keyOf, mark, type Ctx } from './ctx';
+import { cap, houseName, personName, regnal } from './names';
 import type { DeathCause, Family, Grudge, Person, Role, Settlement, State, Trait } from './types';
 
 /** Positions in `Person.traits`. */
@@ -24,8 +24,13 @@ export const herself = (p: Person): string => (p.female ? 'her' : 'him');
 function addFamily(x: Ctx, founder: Person, year: number, parent: Family | null, origin: Settlement | null): Family {
   const h = x.h;
   const id = 'h:' + founder.id.slice(2);
-  const sound = h.cultures[h.index[founder.culture].idx].sound;
-  const name = freshName(x, 'h:', (k) => `House ${cap(root(sound, 'h' + k, 2))}`, x.seed + '|' + id);
+  const lang = h.cultures[h.index[founder.culture].idx].lang;
+  const named = freshNamed(x, 'h:', (k) => {
+    const n = houseName(lang, 'h' + k);
+    return { ...n, name: `House ${n.name}` };
+  }, x.seed + '|' + id);
+  gloss(x, id, named, founder.culture);
+  const name = named.name;
   const f: Family = {
     id, idx: h.families.length, names: [{ year, name }], founder: founder.id, founded: year, origin: origin ? origin.id : null,
     parent: parent ? parent.id : null, hue: keyed('hue', id), members: [], grudges: [], ended: null, key: keyOf(x, id), living: 0,
@@ -81,7 +86,7 @@ export function addPerson(x: Ctx, o: NewPerson): Person | null {
   }
   if (taken.has(given)) given = '';
   const slot = keyedInt(36, x.seed, 'given', id);
-  for (let k = 0; !given || (taken.has(given) && k < 36); k++) given = personName(cu.sound, `${cu.id}|${female ? 'f' : 'm'}|${(slot + k) % 36}`);
+  for (let k = 0; !given || (taken.has(given) && k < 36); k++) given = personName(cu.lang, `${cu.id}|${female ? 'f' : 'm'}|${(slot + k) % 36}`, female).name;
   const traits: number[] = [];
   const key = keyOf(x, id);
   for (let i = 0; i < 8; i++) {
