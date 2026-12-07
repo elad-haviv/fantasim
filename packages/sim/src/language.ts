@@ -642,3 +642,19 @@ export function wordFor(lang: Language, concept: string): string | undefined {
 
 /** Every concept a language has a root for, in a fixed order. */
 export const CONCEPT_IDS: readonly string[] = CONCEPTS.map((c) => c.id);
+
+/**
+ * A name built from one or two roots the caller chooses (by concept id), with an optional ending:
+ * for the AI help, which picks the roots while the language does the sounds. Null if a concept is
+ * not in the language.
+ */
+export function composeName(lang: Language, concepts: string[], ending: 'female' | 'male' | 'people' | 'realm' | null = null): Named | null {
+  const cs = concepts.slice(0, 2);
+  if (!cs.length || cs.some((c) => lang.lex[c] === undefined)) return null;
+  let w = cs.length === 1 ? word(lang, cs[0]) : compound(lang, cs[0], cs[1]);
+  const end = ending === 'female' ? lang.fem[0] ?? '' : ending === 'male' ? lang.masc.find(Boolean) ?? '' : ending === 'people' ? lang.dem : ending === 'realm' ? lang.realm : '';
+  if (end && syllables(w) + syllables(end) > 3) w = clip(w);
+  w = tidy(lang, w + end);
+  const text = cap(spell(lang, w));
+  return made(text, text, cs.join(' '), cs.map((c) => ({ word: cap(spell(lang, word(lang, c))), meaning: c })));
+}
