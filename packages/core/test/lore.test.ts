@@ -100,6 +100,65 @@ describe('the lore section of a world file', () => {
     expect(addLoreImage(emptyLore(), { name: 'x', w: 64, h: 64, url: 'data:image/png;base64,AAAA' })).toBeNull();
   });
 
+  it('says when a whole part of the lore could not be read (#102)', () => {
+    expect(readWorld(fileWith('a string')).warnings).toContain('The encyclopaedia in the file could not be read and was left out.');
+    const { world, warnings } = readWorld(fileWith({ entries: { n: { id: 'note:n', title: 'Kept' } }, folders: 'a string', images: [1] }));
+    expect(Object.keys(world.lore!.entries)).toEqual(['note:n']);
+    expect(warnings).toContain('The folders of the encyclopaedia could not be read and were left out.');
+    expect(warnings).toContain('The pictures of the encyclopaedia could not be read and were left out.');
+    expect(readWorld(fileWith({ entries: [] })).warnings).toContain('The entries of the encyclopaedia could not be read and were left out.');
+    // A file with no lore, or an empty one, says nothing.
+    expect(readWorld(fileWith({})).warnings).toEqual([]);
+  });
+
+  it('says when an entry is cut to its limits, and lets go of pictures only the cut part used (#102)', () => {
+    const images: Record<string, unknown> = {};
+    const ids: string[] = [];
+    for (let i = 0; i < 15; i++) {
+      ids.push('p' + i);
+      images['p' + i] = { id: 'p' + i, name: 'p' + i, w: 1, h: 1, url: PNG };
+    }
+    const fields: Record<string, string> = {};
+    for (let i = 0; i < 48; i++) fields['F' + i] = 'v';
+    const raw = {
+      entries: {
+        n: {
+          id: 'note:n', title: 'T'.repeat(250), text: 'x'.repeat(110_000), images: ids, fields,
+          tags: Array.from({ length: 40 }, (_, i) => 'tag' + i),
+        },
+        m: { id: 'note:m', title: 'Fine', tags: ['t'.repeat(60)] },
+      },
+      images,
+    };
+    const { world, warnings } = readWorld(fileWith(raw));
+    const n = world.lore!.entries['note:n'];
+    expect(n.tags.length).toBe(LORE_LIMITS.tags);
+    expect(Object.keys(n.fields).length).toBe(LORE_LIMITS.fields);
+    expect(n.images).toEqual(ids.slice(0, LORE_LIMITS.imagesPerEntry));
+    expect(Object.keys(world.lore!.images).sort()).toEqual(ids.slice(0, LORE_LIMITS.imagesPerEntry).sort());
+    expect(warnings).toEqual([
+      'An entry in the encyclopaedia had more than 32 tags; the first 32 are kept.',
+      'An entry in the encyclopaedia had more than 40 fields; the first 40 are kept.',
+      'An entry in the encyclopaedia had more than 12 pictures; the first 12 are kept.',
+      'An article in the encyclopaedia had more than 100,000 characters and was cut short.',
+      'A title in the encyclopaedia had more than 200 characters and was cut short.',
+      'A tag or field in the encyclopaedia was too long and was cut short.',
+    ]);
+  });
+
+  it('keeps the first of two entries or pictures with the same id, and says so (#102)', () => {
+    const raw = {
+      entries: { a: { id: 'note:x', title: 'First' }, b: { id: 'note:x', title: 'Second' } },
+      images: { a: { id: 'i', name: 'first', w: 1, h: 1, url: PNG }, b: { id: 'i', name: 'second', w: 1, h: 1, url: PNG } },
+    };
+    raw.entries.a = { ...raw.entries.a, images: ['i'] } as typeof raw.entries.a;
+    const { world, warnings } = readWorld(fileWith(raw));
+    expect(world.lore!.entries['note:x'].title).toBe('First');
+    expect(world.lore!.images.i.name).toBe('first');
+    expect(warnings).toContain('An entry in the encyclopaedia had the same id as an earlier one and was left out.');
+    expect(warnings).toContain('A picture in the encyclopaedia had the same id as an earlier one and was left out.');
+  });
+
   it('treats a lore section that is not an object as empty', () => {
     for (const v of [null, 3, 'text', []]) expect(cleanLore(v)).toEqual(emptyLore());
   });

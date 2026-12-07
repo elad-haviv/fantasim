@@ -111,34 +111,37 @@ export function blankRecord(id: string, title: string, now: string, body?: strin
 }
 
 /** Tags as kept: trimmed, cut to length, without blanks and repeats (whatever the case), at most `LORE_LIMITS.tags`. */
-export function cleanLoreTags(v: unknown): string[] {
+export function cleanLoreTags(v: unknown, max: number = LORE_LIMITS.tags, shortened?: { n: number }): string[] {
   if (!Array.isArray(v)) return [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const t of v) {
+    if (out.length >= max) break;
     if (typeof t !== 'string') continue;
-    const clean = clipText(t.trim().replace(/\s+/g, ' '), LORE_LIMITS.tag).trim();
+    const whole = t.trim().replace(/\s+/g, ' ');
+    const clean = clipText(whole, LORE_LIMITS.tag).trim();
     const k = clean.toLowerCase();
     if (!clean || seen.has(k)) continue;
+    if (shortened && clean !== whole) shortened.n++;
     seen.add(k);
     out.push(clean);
-    if (out.length >= LORE_LIMITS.tags) break;
   }
   return out;
 }
 
 /** Fields as kept: names trimmed and unique, values as text, at most `LORE_LIMITS.fields`. */
-export function cleanLoreFields(v: unknown): Record<string, string> {
+export function cleanLoreFields(v: unknown, max: number = LORE_LIMITS.fields, shortened?: { n: number }): Record<string, string> {
   const out: Record<string, string> = {};
   if (!v || typeof v !== 'object' || Array.isArray(v)) return out;
   let n = 0;
   for (const [k, raw] of Object.entries(v as Record<string, unknown>)) {
-    if (n >= LORE_LIMITS.fields) break;
+    if (n >= max) break;
     const name = clipText(k.trim(), LORE_LIMITS.fieldName).trim();
     if (!name || name in out) continue;
     const value = typeof raw === 'string' ? raw : typeof raw === 'number' && Number.isFinite(raw) ? String(raw) : null;
     if (value === null) continue;
     out[name] = clipText(value, LORE_LIMITS.fieldValue);
+    if (shortened && (name !== k.trim() || out[name] !== value)) shortened.n++;
     n++;
   }
   return out;
@@ -170,7 +173,7 @@ const text = (v: unknown, max: number): string => (typeof v === 'string' ? clipT
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const goodId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200;
 
-/** What `cleanLore` had to leave out of a file. */
+/** What `cleanLore` had to leave out of a file, cut short or drop as a repeat. */
 export interface LoreCuts {
   /** Lists longer than kept: what, how many there were, how many are kept. */
   over: { what: string; had: number; kept: number }[];
@@ -178,6 +181,21 @@ export interface LoreCuts {
   unreadable: number;
   /** Pictures that were not a whole PNG, JPEG or WebP data URL of a sensible size. */
   badImages: number;
+  /** Whole parts that were not what they should be, so nothing in them could be read: 'lore', 'entries', 'folders', 'pictures'. */
+  broken: ('lore' | 'entries' | 'folders' | 'pictures')[];
+  /** Entries that had more of these than an entry keeps. */
+  tooMany: { tags: number; fields: number; pictures: number };
+  /** Entries whose article or title was longer than kept. */
+  long: { text: number; title: number };
+  /** Tags and fields that were longer than kept. */
+  shortened: number;
+  /** Entries and pictures that had the id of an earlier one; the first is kept. */
+  sameId: { entries: number; pictures: number };
+}
+
+/** Nothing left out yet: what `cleanLore` fills in. */
+export function noLoreCuts(): LoreCuts {
+  return { over: [], unreadable: 0, badImages: 0, broken: [], tooMany: { tags: 0, fields: 0, pictures: 0 }, long: { text: 0, title: 0 }, shortened: 0, sameId: { entries: 0, pictures: 0 } };
 }
 
 /**
@@ -185,9 +203,15 @@ export interface LoreCuts {
  * nothing or round in a circle put at the top, pictures that cannot be read left out (and their uses with them).
  */
 export function cleanLore(raw: unknown, cuts?: LoreCuts, remap: (id: string) => string = (id) => id): Lore {
-  const c: LoreCuts = cuts ?? { over: [], unreadable: 0, badImages: 0 };
-  if (!isRecord(raw)) return emptyLore();
+  const c: LoreCuts = cuts ?? noLoreCuts();
+  if (!isRecord(raw)) {
+    c.broken.push('lore');
+    return emptyLore();
+  }
   const L = LORE_LIMITS;
+  if (raw.images !== undefined && !isRecord(raw.images)) c.broken.push('pictures');
+  if (raw.folders !== undefined && !Array.isArray(raw.folders)) c.broken.push('folders');
+  if (raw.entries !== undefined && !isRecord(raw.entries)) c.broken.push('entries');
 
   // Pictures first: entries may only keep the ones that are there.
   const images: Record<string, LoreImage> = {};
@@ -204,6 +228,10 @@ export function cleanLore(raw: unknown, cuts?: LoreCuts, remap: (id: string) => 
       typeof w === 'number' && typeof h === 'number' && Number.isInteger(w) && Number.isInteger(h) && w >= 1 && h >= 1 && w <= L.imageSide && h <= L.imageSide;
     if (!ok) {
       c.badImages++;
+      continue;
+    }
+    if (images[im.id]) {
+      c.sameId.pictures++;
       continue;
     }
     images[im.id] = { id: im.id, name: text(im.name, L.title), w: w as number, h: h as number, url: im.url as string };
@@ -248,31 +276,61 @@ export function cleanLore(raw: unknown, cuts?: LoreCuts, remap: (id: string) => 
     const body = goodId(e.body) ? remap(e.body) : undefined;
     const id = body ? e.id : remap(e.id);
     const key = loreKey(id, body);
-    if (entries[key]) continue;
+    if (entries[key]) {
+      c.sameId.entries++;
+      continue;
+    }
     const now = new Date(0).toISOString();
-    const pics = Array.isArray(e.images) ? e.images.filter((i): i is string => typeof i === 'string' && i in images) : [];
+    const pics = [...new Set(Array.isArray(e.images) ? e.images.filter((i): i is string => typeof i === 'string' && i in images) : [])];
+    const short = { n: 0 };
+    const tags = cleanLoreTags(e.tags, Infinity, short);
+    const fields = cleanLoreFields(e.fields, Infinity, short);
+    const title = typeof e.title === 'string' ? e.title.trim() : '';
     const r: LoreRecord = {
       id,
-      title: clipText(typeof e.title === 'string' ? e.title.trim() : '', L.title).trim(),
+      title: clipText(title, L.title).trim(),
       text: text(e.text, L.text),
-      tags: cleanLoreTags(e.tags),
-      fields: cleanLoreFields(e.fields),
+      tags: tags.slice(0, L.tags),
+      fields: Object.fromEntries(Object.entries(fields).slice(0, L.fields)),
       folder: goodId(e.folder) && fids.has(e.folder) ? e.folder : null,
-      images: [...new Set(pics)].slice(0, L.imagesPerEntry),
+      images: pics.slice(0, L.imagesPerEntry),
       created: goodId(e.created) ? e.created : now,
       modified: goodId(e.modified) ? e.modified : now,
     };
     if (body) r.body = body;
     if (typeof e.noteKind === 'string' && e.noteKind.trim()) r.noteKind = clipText(e.noteKind.trim(), L.tag);
     if (r.id.startsWith('note:') && !r.title) r.title = 'Untitled note';
+    if (tags.length > L.tags) c.tooMany.tags++;
+    if (Object.keys(fields).length > L.fields) c.tooMany.fields++;
+    if (pics.length > L.imagesPerEntry) c.tooMany.pictures++;
+    if (typeof e.text === 'string' && r.text !== e.text) c.long.text++;
+    if (clipText(title, L.title) !== title) c.long.title++;
+    c.shortened += short.n;
     entries[key] = r;
   }
-  return { entries, folders, images };
+  // A picture only an entry's cut-off pictures used goes with them.
+  return dropUnused({ entries, folders, images });
 }
 
 /** Sentences for `readWorld`'s warnings about what `cleanLore` left out. */
 export function loreWarnings(c: LoreCuts): string[] {
-  const out = c.over.map((o) => `The file had ${o.had} ${o.what}; Fantasim keeps the first ${o.kept}.`);
+  const L = LORE_LIMITS;
+  const out: string[] = [];
+  const parts = { entries: 'entries', folders: 'folders', pictures: 'pictures' } as const;
+  for (const b of c.broken) {
+    out.push(b === 'lore' ? 'The encyclopaedia in the file could not be read and was left out.' : `The ${parts[b]} of the encyclopaedia could not be read and were left out.`);
+  }
+  out.push(...c.over.map((o) => `The file had ${o.had} ${o.what}; Fantasim keeps the first ${o.kept}.`));
+  const many = (n: number, what: string, max: number) =>
+    n && out.push(`${n === 1 ? 'An entry' : `${n} entries`} in the encyclopaedia had more than ${max} ${what}; the first ${max} are kept.`);
+  many(c.tooMany.tags, 'tags', L.tags);
+  many(c.tooMany.fields, 'fields', L.fields);
+  many(c.tooMany.pictures, 'pictures', L.imagesPerEntry);
+  if (c.long.text) out.push(`${c.long.text === 1 ? 'An article' : `${c.long.text} articles`} in the encyclopaedia had more than ${L.text.toLocaleString('en')} characters and ${c.long.text === 1 ? 'was' : 'were'} cut short.`);
+  if (c.long.title) out.push(`${c.long.title === 1 ? 'A title' : `${c.long.title} titles`} in the encyclopaedia had more than ${L.title} characters and ${c.long.title === 1 ? 'was' : 'were'} cut short.`);
+  if (c.shortened) out.push(c.shortened === 1 ? 'A tag or field in the encyclopaedia was too long and was cut short.' : `${c.shortened} tags and fields in the encyclopaedia were too long and were cut short.`);
+  if (c.sameId.entries) out.push(`${c.sameId.entries === 1 ? 'An entry' : `${c.sameId.entries} entries`} in the encyclopaedia had the same id as an earlier one and ${c.sameId.entries === 1 ? 'was' : 'were'} left out.`);
+  if (c.sameId.pictures) out.push(`${c.sameId.pictures === 1 ? 'A picture' : `${c.sameId.pictures} pictures`} in the encyclopaedia had the same id as an earlier one and ${c.sameId.pictures === 1 ? 'was' : 'were'} left out.`);
   if (c.unreadable) out.push(`${c.unreadable === 1 ? 'One part' : `${c.unreadable} parts`} of the encyclopaedia could not be read and ${c.unreadable === 1 ? 'was' : 'were'} left out.`);
   if (c.badImages) out.push(`${c.badImages === 1 ? 'A picture' : `${c.badImages} pictures`} in the encyclopaedia could not be read and ${c.badImages === 1 ? 'was' : 'were'} left out.`);
   return out;
