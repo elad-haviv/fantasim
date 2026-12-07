@@ -809,6 +809,14 @@ export function App() {
           />
         </div>
       )}
+      {/* A message shows at the foot of whichever workspace is open, in the same place in each, and lets clicks through. */}
+      {notice && (
+        <div className="toast-row">
+          <div className={'toast' + (notice.bad ? ' bad' : '')} role="status">
+            {notice.text}
+          </div>
+        </div>
+      )}
       {/* The map stays in the page while another workspace is on show, so its shader is not built twice. */}
       <div className="main" hidden={narrative || lore} inert={recording}>
         {universeNode !== null ? (
@@ -892,14 +900,6 @@ export function App() {
           )}
 
           <div className="toolbar">
-            {/* A message sits in a row of its own under the buttons, however many rows they take, so it never covers one. */}
-            {notice && (
-              <div className="toast-row">
-                <div className={'toast' + (notice.bad ? ' bad' : '')} role="status">
-                  {notice.text}
-                </div>
-              </div>
-            )}
             {/* While the Universe list has the side panel, the settings are not there to hide or show. */}
             <button
               type="button"
