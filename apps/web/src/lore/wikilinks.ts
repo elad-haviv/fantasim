@@ -52,3 +52,21 @@ export function completeLink(text: string, from: number, caret: number, title: s
 
 /** Case and spacing folded, for matching names. */
 export const fold = (s: string): string => s.normalize('NFC').trim().replace(/\s+/g, ' ').toLowerCase();
+
+/**
+ * The text with every link to one name pointed at another: `[[Old]]` becomes `[[New]]` and `[[Old|shown]]`
+ * becomes `[[New|shown]]`. Links by id, and links to other names, are left as they are.
+ */
+export function renameLinks(text: string, from: string, to: string): string {
+  const k = fold(from);
+  if (!k || !text.includes('[[')) return text;
+  let out = '', at = 0;
+  for (const w of parseWikilinks(text)) {
+    if (fold(w.target) !== k) continue;
+    const raw = text.slice(w.start, w.end);
+    const pipe = raw.indexOf('|');
+    out += text.slice(at, w.start) + `[[${to}${pipe >= 0 ? raw.slice(pipe, -2) : ''}]]`;
+    at = w.end;
+  }
+  return at ? out + text.slice(at) : text;
+}

@@ -4,7 +4,8 @@ import { blankRecord, cleanSim, currentBody, loreKey as loreKeyOf, loreOf, newBo
 import { createHistory, nameOf, runTo, viewAt, type History } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
 import { buildLoreIndex, withLockedTitles } from '../src/lore';
-import { parseQuery, relationGroups, search, withEdit } from '../src/lore/model';
+import { parseQuery, relationGroups, search, withEdit, withRenamedLinks } from '../src/lore/model';
+import { renameLinks } from '../src/lore/wikilinks';
 import { factsOf } from '../src/history/EntityCard';
 import { countOf } from '../src/ai/AiPanel';
 
@@ -120,5 +121,24 @@ describe('a rename after writing lore (#100)', () => {
     expect(ix.entries.get(town.id)!.title).toBe('Silverport');
     expect(ix.byTitle('Silverport')?.id).toBe(town.id);
     expect(ix.backlinks(town.id)).toContain('note:n1');
+  });
+});
+
+describe('renaming a note keeps its links (#97)', () => {
+  it('points [[Old]] and [[Old|shown]] at the new name, and leaves other links alone', () => {
+    expect(renameLinks('See [[Silver Spire]], [[silver  spire|the spire]] and [[Spire]].', 'Silver Spire', 'Golden Spire')).toBe(
+      'See [[Golden Spire]], [[Golden Spire|the spire]] and [[Spire]].',
+    );
+    expect(renameLinks('[[note:a|Silver Spire]]', 'Silver Spire', 'Golden Spire')).toBe('[[note:a|Silver Spire]]');
+  });
+  it('in every article and field, so the link and "Linked from" still reach the note', () => {
+    const w0 = newWorld();
+    let lore = withRecord(loreOf(w0), 'note:a', blankRecord('note:a', 'Golden Spire', 't0'), { text: 'A tower.' }, 't1')!;
+    lore = withRecord(lore, 'note:b', blankRecord('note:b', 'Towns', 't0'), { text: 'See [[Silver Spire]] and [[Silver Spire|the spire]].', fields: { Seat: '[[Silver Spire]]' } }, 't1')!;
+    const next = withRenamedLinks(lore, 'Silver Spire', 'Golden Spire');
+    expect(next.entries['note:b'].text).toBe('See [[Golden Spire]] and [[Golden Spire|the spire]].');
+    expect(next.entries['note:b'].fields.Seat).toBe('[[Golden Spire]]');
+    const ix = buildLoreIndex(withLore(w0, next), null, 0);
+    expect(ix.backlinks('note:a')).toEqual(['note:b']);
   });
 });

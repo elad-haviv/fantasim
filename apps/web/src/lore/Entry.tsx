@@ -1,13 +1,13 @@
 /** The middle of the Lore workspace: one entry, with its article, its chronicle and its relations. */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
-import { LORE_LIMITS, loreOf, withoutRecord, type Lore as LoreData, type LoreRecord, type WorldFile } from '@fantasim/core';
+import { LORE_LIMITS, loreOf, withRecord, withoutRecord, type Lore as LoreData, type LoreRecord, type WorldFile } from '@fantasim/core';
 import { languageOf, nameOf, type History } from '@fantasim/sim';
 import { NameLock } from '../history/NameLock';
 import { useHistory } from '../history/useHistory';
 import { dynastyTree, kinAround, rulersOf, type KinCard, type TreeNode } from '../narrative/model';
 import { Markdown, type LinkTarget } from './Markdown';
 import { KIND_WORD, begunBy, languageName } from './index';
-import { relationGroups, suggest, yearsText } from './model';
+import { relationGroups, suggest, withRenamedLinks, yearsText } from './model';
 import type { ChronicleLine, LoreEntry, LoreIndex } from './types';
 import { completeLink, fold, openLinkAt } from './wikilinks';
 
@@ -317,6 +317,30 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
   const open = closed ? null : openLinkAt(text, caret);
   const options = useMemo(() => (open ? suggest(index, open.query, 8) : []), [open?.query, index]);
   useEffect(() => setPick(0), [open?.query]);
+  // A note's title, as it was when you began to change it. Once you leave the box, links to that name follow the new one.
+  const titleAtStart = useRef(e.title);
+  const latest = useRef(p);
+  latest.current = p;
+  const settleTitle = (typed?: string) => {
+    const q = latest.current;
+    const was = titleAtStart.current;
+    const now = (typed ?? q.entry.title).trim() || 'Untitled note';
+    titleAtStart.current = now;
+    let lore = loreOf(q.world);
+    const r = q.entry.key ? lore.entries[q.entry.key] : undefined;
+    if (r && r.title !== now) lore = withRecord(lore, q.entry.key!, r, { title: now }, new Date().toISOString()) ?? lore;
+    // Only when no other entry answers to the old name, so a link meant for another is never moved.
+    const other = q.index.byTitle(was);
+    if (fold(was) !== fold(now) && (!other || other.id === q.entry.id)) lore = withRenamedLinks(lore, was, now);
+    if (lore !== loreOf(q.world)) q.onLore(lore, `lore-title:${q.entry.key}`);
+  };
+  useEffect(
+    () => () => {
+      if (latest.current.entry.kind === 'note' && fold(titleAtStart.current) !== fold(latest.current.entry.title)) settleTitle();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   // A new note starts with its title ready to type over.
   useEffect(() => {
     if (e.kind === 'note' && e.title === 'New note') titleBox.current?.select();
@@ -396,7 +420,7 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
               value={e.title}
               maxLength={LORE_LIMITS.title}
               onChange={(ev) => p.onEdit(e, { title: ev.target.value }, `lore-title:${e.key}`)}
-              onBlur={(ev) => !ev.target.value.trim() && p.onEdit(e, { title: 'Untitled note' })}
+              onBlur={(ev) => settleTitle(ev.target.value)}
               onKeyDown={(ev) => ev.stopPropagation()}
             />
           </label>

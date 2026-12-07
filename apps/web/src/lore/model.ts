@@ -5,7 +5,7 @@
 import { isBlank, withRecord, withoutRecord, type Lore, type LoreRecord } from '@fantasim/core';
 import { KIND_WORD, begunBy } from './index';
 import type { EntryKind, LoreEntry, LoreIndex, LoreLink } from './types';
-import { fold } from './wikilinks';
+import { fold, renameLinks } from './wikilinks';
 
 // ---- relations in words ----
 
@@ -272,4 +272,22 @@ export function withEdit(lore: Lore, key: string, base: LoreRecord, patch: Param
   const next = withRecord(lore, key, base, patch, now);
   if (next && dropBlank && isBlank(next.entries[key])) return withoutRecord(next, key);
   return next;
+}
+
+/** The lore with every [[link]] to one name, in every article and field, pointed at a new name (a note renamed). */
+export function withRenamedLinks(lore: Lore, from: string, to: string): Lore {
+  if (fold(from) === fold(to)) return lore;
+  let entries: Lore['entries'] | null = null;
+  for (const [key, r] of Object.entries(lore.entries)) {
+    const text = renameLinks(r.text, from, to);
+    let fields: Record<string, string> | null = null;
+    for (const [name, v] of Object.entries(r.fields)) {
+      const nv = renameLinks(v, from, to);
+      if (nv !== v) (fields ??= { ...r.fields })[name] = nv;
+    }
+    if (text === r.text && !fields) continue;
+    entries ??= { ...lore.entries };
+    entries[key] = { ...r, text, ...(fields ? { fields } : {}) };
+  }
+  return entries ? { ...lore, entries } : lore;
 }
