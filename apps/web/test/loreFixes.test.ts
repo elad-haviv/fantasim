@@ -4,7 +4,7 @@ import { cleanSim, currentBody, newBody, newWorld } from '@fantasim/core';
 import { createHistory, nameOf, runTo, viewAt, type History } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
 import { buildLoreIndex } from '../src/lore';
-import { parseQuery, search } from '../src/lore/model';
+import { parseQuery, relationGroups, search } from '../src/lore/model';
 import { factsOf } from '../src/history/EntityCard';
 import { countOf } from '../src/ai/AiPanel';
 
@@ -69,5 +69,25 @@ describe('the AI names count (#98)', () => {
     expect(countOf('1')).toBe(1);
     expect(countOf('112')).toBe(20);
     expect(countOf('0')).toBe(1);
+  });
+});
+
+describe('states and peoples in Lore (#82)', () => {
+  it('a state has the people and faith of its capital, as fields and as relations', () => {
+    const ix = buildLoreIndex(world, h, 500);
+    const st = [...ix.entries.values()].find((e) => e.kind === 'state' && e.exists && !e.to && e.fieldLinks?.Capital && e.fieldLinks?.Faith)!;
+    expect(st).toBeTruthy();
+    expect(st.fieldLinks!.People).toMatch(/^c:/);
+    expect(st.fieldLinks!.Faith).toMatch(/^f:/);
+    const groups = relationGroups(ix, st.id).map((g) => g.label);
+    expect(groups).toContain('People');
+    expect(groups).toContain('Faith');
+    expect(relationGroups(ix, st.fieldLinks!.People).map((g) => g.label)).toContain('Realms');
+  });
+  it('a people names its tongue, and the tongue finds the people', () => {
+    const ix = buildLoreIndex(world, h, 300);
+    const c = [...ix.entries.values()].find((e) => e.kind === 'culture' && e.exists)!;
+    expect(String(c.fields.Language)).toBe(`The ${c.title.replace(/^The /, '')} tongue`);
+    expect(ix.byTitle(`${c.title} tongue`)?.id).toBe(c.id);
   });
 });

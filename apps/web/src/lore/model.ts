@@ -22,8 +22,8 @@ const OUT_WORD: Record<string, string> = {
 function inWord(l: LoreLink, from: EntryKind | undefined): string {
   switch (l.label) {
     case 'realm': return 'Settlements';
-    case 'culture': return from === 'person' ? 'People of this people' : 'Settlements';
-    case 'faith': return from === 'person' ? 'Followers' : 'Settlements';
+    case 'culture': return from === 'person' ? 'People of this people' : from === 'state' ? 'Realms' : 'Settlements';
+    case 'faith': return from === 'person' ? 'Followers' : from === 'state' ? 'Realms' : 'Settlements';
     case 'settled from': return 'Settled';
     case 'built over': return 'Built over by';
     case 'capital': return 'Capital of';

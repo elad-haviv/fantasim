@@ -127,6 +127,18 @@ function simBase(h: History): SimBase {
     spans(st.rulerT, st.ended, (v, a, b) => v >= 0 && rel(st.id, h.people[v]?.id, 'ruler', a, b));
     rel(st.id, st.parent, 'parent', st.founded);
     if (st.ended !== null) rel(st.id, st.heir, 'passed to', st.ended);
+    // A realm's people and faith are those of its capital, as on the map card.
+    spans(st.capitalT, st.ended, (v, a, b) => {
+      const town = v >= 0 ? h.settlements[v] : null;
+      if (!town) return;
+      const within = (t: Timeline, list: { id: string }[], label: string) =>
+        spans(t, town.ended, (x, c, d) => {
+          const from = Math.max(a, c), until = b === null ? d : d === null ? b : Math.min(b, d);
+          if (x >= 0 && (until === null || until > from)) rel(st.id, list[x]?.id, label, from, until);
+        });
+      within(town.cultureT, h.cultures, 'culture');
+      within(town.faithT, h.faiths, 'faith');
+    });
   }
   for (const c of h.cultures) {
     add(c.id, 'culture', c.idx, c.names, c.founded, c.ended);
@@ -178,10 +190,17 @@ function simBase(h: History): SimBase {
     add(lm.id, 'landmark', lm.idx, lm.names, lm.natural ? null : lm.from, null);
     rel(lm.id, lm.about, 'about', lm.natural ? null : lm.from);
   }
+  // A people's tongue is found under the people: "Velari tongue" finds the Velari.
+  for (const e of entries) if (e.kind === 'culture') e.aliases = [...e.aliases, ...e.aliases.filter((a) => !/^the /i.test(a.name)).map((a) => ({ name: `${a.name} tongue`, year: a.year }))];
   for (const e of entries) if (e.kind === 'war') e.aliases = [{ name: cap(nameOf(h, e.id)), year: -Infinity }];
   const base: SimBase = { entries, byId: new Map(entries.map((e) => [e.id, e])), links, events: new EventIndex(h).sync() };
   simCache.set(h, { key, base });
   return base;
+}
+
+/** "the Velari tongue": a people's language, by the people's name in a year. */
+export function languageName(h: History, cultureId: string, year: number): string {
+  return `the ${nameOf(h, cultureId, year).replace(/^the /i, '')} tongue`;
 }
 
 /** The names a thing of the history has had by a year (by its first year, if it begins later): nothing it is called only later. */
@@ -253,6 +272,12 @@ function readSim(h: History, e: SimEntry, year: number, body: string): Read {
         fields.Ruler = `${titleAt(h, h.people[r], t)} ${fields.Ruler}`;
       }
       link('Rose out of', st.parent);
+      const ct0 = town(c);
+      if (ct0) {
+        const cu = valueAt(ct0.cultureT, t), fa = valueAt(ct0.faithT, t);
+        if (cu >= 0) link('People', h.cultures[cu]?.id);
+        if (fa >= 0) link('Faith', h.faiths[fa]?.id);
+      }
       const gone = st.ended !== null && st.ended <= year;
       if (gone) {
         fields.Ended = `${st.ended} (${st.endCause ?? 'ended'})`;
@@ -271,6 +296,7 @@ function readSim(h: History, e: SimEntry, year: number, body: string): Read {
       fields.Began = g.founded;
       link(e.kind === 'culture' ? 'Grew out of' : 'Broke from', g.parent);
       if (e.kind === 'faith') link('Holy site', h.faiths[e.idx].holySite);
+      else fields.Language = `${cap(languageName(h, g.id, year))}`;
       if (g.ended !== null && g.ended <= year) fields.Ended = g.ended;
       summary = `${e.kind === 'culture' ? 'A people' : 'A faith'} that began in ${g.founded}.`;
       at = place(g.lon, g.lat);

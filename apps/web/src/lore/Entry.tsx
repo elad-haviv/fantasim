@@ -1,12 +1,12 @@
 /** The middle of the Lore workspace: one entry, with its article, its chronicle and its relations. */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
 import { LORE_LIMITS, loreOf, withoutRecord, type Lore as LoreData, type LoreRecord, type WorldFile } from '@fantasim/core';
-import { nameOf, type History } from '@fantasim/sim';
+import { languageOf, nameOf, type History } from '@fantasim/sim';
 import { NameLock } from '../history/NameLock';
 import { useHistory } from '../history/useHistory';
 import { dynastyTree, kinAround, rulersOf, type KinCard, type TreeNode } from '../narrative/model';
 import { Markdown, type LinkTarget } from './Markdown';
-import { KIND_WORD, begunBy } from './index';
+import { KIND_WORD, begunBy, languageName } from './index';
 import { relationGroups, suggest, yearsText } from './model';
 import type { ChronicleLine, LoreEntry, LoreIndex } from './types';
 import { completeLink, fold, openLinkAt } from './wikilinks';
@@ -177,6 +177,7 @@ function Article(p: EntryViewProps & { link: LinkTarget; later: boolean }) {
           </button>
         </div>
       )}
+      {e.kind === 'culture' && !e.missing && <Tongue id={e.id} year={p.index.year} onSelect={p.onSelect} known={(id) => p.index.entries.get(id)?.exists !== false} />}
       {pics.length > 1 && (
         <div className="lore-gallery" aria-label="More pictures">
           {pics.slice(1).map((im) => (
@@ -188,6 +189,111 @@ function Article(p: EntryViewProps & { link: LinkTarget; later: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** A people's tongue, as the simulation made it: how it sounds, its root words, and the names it gave. */
+function Tongue({ id, year, onSelect, known }: { id: string; year: number; onSelect: (id: string) => void; known: (id: string) => boolean }) {
+  const H = useHistory();
+  const h = H.history ?? H.kept;
+  const lang = useMemo(() => (h && h.index[id] ? languageOf(h, id, year, 40) : null), [h, id, year]);
+  // Nothing named only after the year in view.
+  const names = lang ? lang.names.filter((n) => known(n.id)).slice(0, 12) : [];
+  if (!h || !lang) return null;
+  const tongue = (cid: string | null) => (cid && h.index[cid] ? languageName(h, cid, year) : null);
+  return (
+    <section className="lore-section lore-tongue" aria-labelledby="lore-tongue">
+      <h3 id="lore-tongue">{lang.name.charAt(0).toUpperCase() + lang.name.slice(1)}</h3>
+      <p>{lang.sound}</p>
+      <dl className="lore-groups">
+        <div>
+          <dt>Syllables</dt>
+          <dd>{lang.syllable}</dd>
+        </div>
+        <div>
+          <dt>Sounds</dt>
+          <dd>
+            {lang.consonants.join(' ')} · {lang.vowels.join(' ')}
+          </dd>
+        </div>
+        {lang.spelling.length > 0 && (
+          <div>
+            <dt>Spelling</dt>
+            <dd>{lang.spelling.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join('. ')}.</dd>
+          </div>
+        )}
+        {lang.parent && tongue(lang.parent) && (
+          <div>
+            <dt>Grew out of</dt>
+            <dd>
+              <button type="button" className="link" onClick={() => onSelect(lang.parent!)}>
+                {tongue(lang.parent)}
+              </button>
+            </dd>
+          </div>
+        )}
+        {lang.changes.length > 0 && (
+          <div>
+            <dt>Sound changes</dt>
+            <dd>{lang.changes.join('; ')}</dd>
+          </div>
+        )}
+        {lang.daughters.length > 0 && (
+          <div>
+            <dt>Gave rise to</dt>
+            <dd>
+              {lang.daughters.map((d, i) => (
+                <span key={d}>
+                  {i > 0 && ', '}
+                  <button type="button" className="link" onClick={() => onSelect(d)}>
+                    {tongue(d)}
+                  </button>
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Endings</dt>
+          <dd>
+            {[
+              `Peoples -${lang.endings.people}`,
+              lang.endings.women.length ? `women ${lang.endings.women.map((x) => '-' + x).join(', ')}` : '',
+              lang.endings.men.length ? `men ${lang.endings.men.map((x) => '-' + x).join(', ')}` : '',
+            ].filter(Boolean).join('; ')}
+          </dd>
+        </div>
+        {lang.words.length > 0 && (
+          <div>
+            <dt>Words</dt>
+            <dd>
+              {lang.words.slice(0, 16).map((w, i) => (
+                <span key={w.word + i}>
+                  {i > 0 && ', '}
+                  <i>{w.word}</i> ‘{w.meaning}’
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
+        {names.length > 0 && (
+          <div>
+            <dt>Names in it</dt>
+            <dd>
+              {names.map((n, i) => (
+                <span key={n.id}>
+                  {i > 0 && ', '}
+                  <button type="button" className="link" onClick={() => onSelect(n.id)}>
+                    {n.name.charAt(0).toUpperCase() + n.name.slice(1)}
+                  </button>{' '}
+                  ‘{n.meaning}’
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </section>
   );
 }
 
