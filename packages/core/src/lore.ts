@@ -144,7 +144,28 @@ export function cleanLoreFields(v: unknown): Record<string, string> {
   return out;
 }
 
-const LORE_IMAGE_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const LORE_IMAGE_URL = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/]+={0,2}$/;
+
+/**
+ * True when a picture's data URL is one that can be shown: a PNG, JPEG or WebP data URL whose base64 is whole and
+ * whose bytes start as such a picture does. A file can hold a URL of the right shape with nothing behind it.
+ */
+export function pictureReadable(url: string): boolean {
+  if (url.length > LORE_LIMITS.imageUrl || !LORE_IMAGE_URL.test(url)) return false;
+  const data = url.slice(url.indexOf(',') + 1);
+  if (data.length % 4 === 1 || data.length < 16) return false;
+  let head: string;
+  try {
+    head = atob(data.slice(0, 16));
+  } catch {
+    return false;
+  }
+  const b = (i: number) => head.charCodeAt(i);
+  const png = head.startsWith('\x89PNG\r\n\x1a\n');
+  const jpeg = b(0) === 0xff && b(1) === 0xd8 && b(2) === 0xff;
+  const webp = head.startsWith('RIFF') && head.slice(8, 12) === 'WEBP';
+  return png || jpeg || webp;
+}
 const text = (v: unknown, max: number): string => (typeof v === 'string' ? clipText(v, max) : '');
 const isRecord = (v: unknown): v is Record<string, unknown> => typeof v === 'object' && v !== null && !Array.isArray(v);
 const goodId = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length <= 200;
@@ -155,7 +176,7 @@ export interface LoreCuts {
   over: { what: string; had: number; kept: number }[];
   /** Records, folders or pictures that could not be read at all. */
   unreadable: number;
-  /** Pictures that were not a PNG, JPEG or WebP data URL of a sensible size. */
+  /** Pictures that were not a whole PNG, JPEG or WebP data URL of a sensible size. */
   badImages: number;
 }
 
@@ -179,7 +200,7 @@ export function cleanLore(raw: unknown, cuts?: LoreCuts, remap: (id: string) => 
     }
     const w = im.w, h = im.h;
     const ok =
-      typeof im.url === 'string' && im.url.length <= L.imageUrl && LORE_IMAGE_URL.test(im.url) &&
+      typeof im.url === 'string' && pictureReadable(im.url) &&
       typeof w === 'number' && typeof h === 'number' && Number.isInteger(w) && Number.isInteger(h) && w >= 1 && h >= 1 && w <= L.imageSide && h <= L.imageSide;
     if (!ok) {
       c.badImages++;
@@ -363,7 +384,7 @@ export function deleteFolder(lore: Lore, id: string): Lore {
 /** A picture added to the store. Returns its id; null when the store is full or the picture cannot be kept. */
 export function addLoreImage(lore: Lore, image: Omit<LoreImage, 'id'>, seed?: number): { lore: Lore; id: string } | null {
   if (Object.keys(lore.images).length >= LORE_LIMITS.images) return null;
-  if (image.url.length > LORE_LIMITS.imageUrl || !LORE_IMAGE_URL.test(image.url)) return null;
+  if (!pictureReadable(image.url)) return null;
   const id = freshId('img-', (k) => k in lore.images, seed);
   return { lore: { ...lore, images: { ...lore.images, [id]: { ...image, id, name: clipText(image.name, LORE_LIMITS.title) } } }, id };
 }

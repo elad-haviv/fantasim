@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import {
   LORE_LIMITS, addFolder, addLoreImage, addNote, blankRecord, cleanLore, deleteFolder, emptyLore, folderWithin, isBlank, loreKey, loreOf, moveFolder,
-  newWorld, readWorld, removeLoreImage, renameFolder, serializeWorld, withLore, withRecord, withoutRecord, type Lore,
+  newWorld, pictureReadable, readWorld, removeLoreImage, renameFolder, serializeWorld, withLore, withRecord, withoutRecord, type Lore,
 } from '../src';
 
 const NOW = '2026-01-01T00:00:00.000Z';
-const PNG = 'data:image/png;base64,iVBORw0KGgo=';
+const PNG = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==';
 const fileWith = (lore: unknown) => JSON.stringify({ ...JSON.parse(serializeWorld(newWorld())), lore });
 
 describe('the lore section of a world file', () => {
@@ -73,6 +73,31 @@ describe('the lore section of a world file', () => {
     const { world, warnings } = readWorld(fileWith({ entries }));
     expect(Object.keys(world.lore!.entries).length).toBe(LORE_LIMITS.entries);
     expect(warnings).toContain(`The file had ${LORE_LIMITS.entries + 3} entries in the encyclopaedia; Fantasim keeps the first ${LORE_LIMITS.entries}.`);
+  });
+
+  it('refuses a picture whose base64 holds no picture, with the bad-picture warning (#104)', () => {
+    const raw = {
+      entries: { n: { id: 'note:n', title: 'N', images: ['bad', 'cut', 'good'] } },
+      images: {
+        bad: { id: 'bad', name: 'bad', w: 64, h: 64, url: 'data:image/png;base64,AAAA' },
+        cut: { id: 'cut', name: 'cut', w: 64, h: 64, url: 'data:image/png;base64,iVBORw0KGgo=AAAA' },
+        good: { id: 'good', name: 'good', w: 1, h: 1, url: PNG },
+      },
+    };
+    const { world, warnings } = readWorld(fileWith(raw));
+    expect(Object.keys(world.lore!.images)).toEqual(['good']);
+    expect(world.lore!.entries['note:n'].images).toEqual(['good']);
+    expect(warnings).toContain('2 pictures in the encyclopaedia could not be read and were left out.');
+  });
+
+  it('knows a picture that can be shown', () => {
+    expect(pictureReadable(PNG)).toBe(true);
+    expect(pictureReadable('data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAg=')).toBe(true);
+    expect(pictureReadable('data:image/webp;base64,UklGRiQAAABXRUJQVlA4IBgAAAAwAQCdASoBAAEAAwA0JaQAA3AA/vuUAAA=')).toBe(true);
+    expect(pictureReadable('data:image/png;base64,AAAA')).toBe(false);
+    expect(pictureReadable('data:image/png;base64,AAAAAAAAAAAAAAAAAAAAAAAA')).toBe(false);
+    expect(pictureReadable(PNG.slice(0, -2) + '=A')).toBe(false);
+    expect(addLoreImage(emptyLore(), { name: 'x', w: 64, h: 64, url: 'data:image/png;base64,AAAA' })).toBeNull();
   });
 
   it('treats a lore section that is not an object as empty', () => {
