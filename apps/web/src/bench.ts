@@ -3,6 +3,7 @@
  * build, so the slow part on a given graphics driver can be found by measurement. Not linked from the app.
  */
 import { FRAGMENT, VERTEX } from '@fantasim/render';
+import { FRAGMENT_BEFORE } from './benchBefore';
 
 /** Replace the body of the function that starts with `head` (up to its matching brace) with `body`. */
 function stub(src: string, head: string, body: string): string {
@@ -25,26 +26,25 @@ const CELL = 'float cell(vec3 p,uint s){';
 const FB = 'float fb(vec3 q,int oct,float gain,float lac,uint s,float fpx,int kind){';
 const LAYER = 'float layerV(int i,vec3 p,float px){';
 const PROBE = 'vec4 probe(int i,vec3 r,float h,float px,bool tri,bool want){';
-const HEIGHT = 'float height(vec3 p,float px){';
-const PAINT = 'vec3 paint(vec3 col,vec3 p,float px,float h,float e,float t,float m,float shd){';
 const CDAT = 'vec4 cdat(vec3 v,vec2 w){';
-const HQ = 'for(int k=0;k<nh;k++){hs[k]=height(k==0?p:k==1?p+ddx:p+ddy,px);}';
+const GN = 'float gn(vec3 p,uint s){';
+const IMG = 'vec4 img(int s,vec3 p){';
+const BLEND = 'float blendH(int b,float h,float v,float op){';
 
-const VARIANTS: [string, (s: string) => string][] = [
+const VARIANTS: [string, (s: string) => string, string?][] = [
+  ['shader before the one-loop rewrite', () => FRAGMENT_BEFORE],
   ['full shader', (s) => s],
   ['full shader again', (s) => s],
-  ['cell noise stubbed', (s) => stub(s, CELL, 'return .5;')],
-  ['fractal sum stubbed (one noise read)', (s) => stub(s, FB, 'return gn(q,s);')],
   ['layer pattern stubbed', (s) => stub(s, LAYER, 'return gn(p,uint(i));')],
   ['probe without its loop', (s) => stub(s, PROBE, 'return vec4(1.,0.,0.,layerV(i,r,px));')],
-  ['height stubbed', (s) => stub(s, HEIGHT, 'return gn(p,1u);')],
-  ['colour layers stubbed', (s) => stub(s, PAINT, 'return col;')],
+  ['cell noise stubbed', (s) => stub(s, CELL, 'return .5;')],
+  ['fractal sum stubbed (one noise read)', (s) => stub(s, FB, 'return gn(q,s);')],
+  ['cell noise and fractal sum both stubbed', (s) => stub(stub(s, CELL, 'return .5;'), FB, 'return gn(q,s);')],
+  ['noise function stubbed', (s) => stub(s, GN, 'return fract(p.x+p.y+p.z+float(s))*2.-1.;')],
+  ['picture reads stubbed', (s) => stub(s, IMG, 'return vec4(.5);')],
+  ['height blend modes stubbed', (s) => stub(s, BLEND, 'return h+v*.5*op;')],
   ['cell data lookups stubbed', (s) => stub(s, CDAT, 'return vec4(0.);')],
-  ['one height read, no loop in main', (s) => swap(s, HQ, 'if(nh>0)hs=vec3(height(p,px));')],
-  ['three height reads written out, no loop', (s) => swap(s, HQ, 'if(nh>0){hs.x=height(p,px);if(nh>1){hs.y=height(p+ddx,px);hs.z=height(p+ddy,px);}}')],
-  ['layer loops with constant bounds', (s) => swap(s, 'for(int i=0;i<uN;i++){', 'for(int i=0;i<ML;i++){if(i>=uN)break;')],
-  ['cell loops with constant bounds', (s) => swap(s, 'uOne;', '1;').replace('uCloud,1;', 'uCloud,uOne;')],
-  ['height, colour layers and cell data all stubbed', (s) => stub(stub(stub(s, HEIGHT, 'return gn(p,1u);'), PAINT, 'return col;'), CDAT, 'return vec4(0.);')],
+  ['layer pattern and cell data stubbed', (s) => stub(stub(s, LAYER, 'return gn(p,uint(i));'), CDAT, 'return vec4(0.);')],
 ];
 
 const out = document.getElementById('out')!, state = document.getElementById('state')!;
@@ -69,14 +69,46 @@ async function time(gl: WebGL2RenderingContext, par: { COMPLETION_STATUS_KHR: nu
   const ok = gl.getProgramParameter(prog, gl.LINK_STATUS) as boolean;
   const ms = performance.now() - t0;
   const log = ok ? '' : ((gl.getShaderInfoLog(fs) || '') + ' ' + (gl.getProgramInfoLog(prog) || '')).slice(0, 300);
+  // The first draw can cost a second build on some drivers, so it is timed too: once to the canvas, once to a texture.
+  let draw = 0, drawTex = 0;
+  if (ok) {
+    gl.useProgram(prog);
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+    const a = gl.getAttribLocation(prog, 'a');
+    gl.enableVertexAttribArray(a);
+    gl.vertexAttribPointer(a, 2, gl.FLOAT, false, 0, 0);
+    gl.uniform1i(gl.getUniformLocation(prog, 'uOne'), 1);
+    gl.uniform1f(gl.getUniformLocation(prog, 'uK'), 4);
+    const px = new Uint8Array(4);
+    const once = () => {
+      const t = performance.now();
+      gl.viewport(0, 0, 8, 8);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      return performance.now() - t;
+    };
+    draw = once();
+    const tex = gl.createTexture(), fbo = gl.createFramebuffer();
+    gl.bindTexture(gl.TEXTURE_2D, tex);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 8, 8, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+    gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+    drawTex = once();
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.deleteFramebuffer(fbo);
+    gl.deleteTexture(tex);
+    gl.deleteBuffer(buf);
+  }
   gl.deleteProgram(prog);
   gl.deleteShader(vs);
   gl.deleteShader(fs);
-  return { ok, ms, log };
+  return { ok, ms, log, draw, drawTex };
 }
 
 async function main() {
-  const gl = document.createElement('canvas').getContext('webgl2');
+  const gl = document.createElement('canvas').getContext('webgl2', { preserveDrawingBuffer: true, premultipliedAlpha: true, antialias: false });
   if (!gl) return void (state.textContent = 'No WebGL2 here.');
   const par = gl.getExtension('KHR_parallel_shader_compile') as { COMPLETION_STATUS_KHR: number } | null;
   const dbg = gl.getExtension('WEBGL_debug_renderer_info');
@@ -88,7 +120,7 @@ async function main() {
     state.textContent = `Building ${++n} of ${VARIANTS.length}: ${name}…`;
     try {
       const r = await time(gl, par, make(FRAGMENT));
-      say(`${(r.ms / 1000).toFixed(1).padStart(6)} s  ${r.ok ? '' : 'FAILED '}${name}${r.log ? '  [' + r.log + ']' : ''}`);
+      say(`${(r.ms / 1000).toFixed(1).padStart(6)} s build · first draw ${(r.draw / 1000).toFixed(1)} s · first draw to a texture ${(r.drawTex / 1000).toFixed(1)} s  ${r.ok ? '' : 'FAILED '}${name}${r.log ? '  [' + r.log + ']' : ''}`);
     } catch (err) {
       say(`     -    ${name}: ${err instanceof Error ? err.message : String(err)}`);
     }
