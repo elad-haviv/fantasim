@@ -507,7 +507,8 @@ export interface Fact {
 const num = (n: number) => Math.round(n).toLocaleString('en-US');
 
 /** What an entity was in the view's year: the lines of its fact sheet. `alive` is false before it began or after it ended. */
-export function entityFacts(h: History, id: string, view: YearView): { alive: boolean; status: string; facts: Fact[] } {
+export function entityFacts(h: History, id: string, view: YearView, upTo: number | null = null): { alive: boolean; status: string; facts: Fact[] } {
+  const cut = upTo ?? Infinity;
   const ref = h.index[id];
   const y = view.year;
   if (!ref) return { alive: false, status: 'Unknown', facts: [] };
@@ -603,7 +604,8 @@ export function entityFacts(h: History, id: string, view: YearView): { alive: bo
       const w = h.wars[ref.idx];
       status = before ? `Not yet begun in year ${y}.` : after ? `Over by year ${y}.` : `Being fought in year ${y}.`;
       facts.push(...link('Attacker', w.attacker), ...link('Defender', w.defender));
-      facts.push({ label: 'Fought', value: w.end === null ? `From ${w.start}` : `${w.start} to ${w.end}` });
+      // With "no future spoilers" an end after the year shown is not given away.
+      facts.push({ label: 'Fought', value: w.end === null || w.end > cut ? `From ${w.start}` : `${w.start} to ${w.end}` });
       if (after && w.result) facts.push({ label: 'Outcome', value: { attacker: 'The attacker won', defender: 'The defender held', stalemate: 'No victor', conquest: 'The defender was conquered' }[w.result] });
       if (after) for (const t of w.taken.slice(0, 8)) facts.push(...link('Changed hands', t));
       break;

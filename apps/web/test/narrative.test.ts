@@ -352,3 +352,15 @@ describe('numbers and axes', () => {
     expect(yearTicks(-120, 130, 5)).toEqual([-100, -50, 0, 50, 100]);
   });
 });
+
+describe('no future spoilers in a war entry (#73)', () => {
+  it('hides the end year of a war still being fought', () => {
+    const w = h.wars.find((x) => x.end !== null && x.end > x.start)!;
+    expect(w).toBeDefined();
+    const view = viewAt(h, w.start);
+    const fought = (upTo: number | null) => entityFacts(h, w.id, view, upTo).facts.find((f) => f.label === 'Fought')!.value;
+    expect(fought(w.start)).toBe(`From ${w.start}`);
+    expect(fought(null)).toBe(`${w.start} to ${w.end}`);
+    expect(entityFacts(h, w.id, viewAt(h, w.end!), w.end!).facts.find((f) => f.label === 'Fought')!.value).toBe(`${w.start} to ${w.end}`);
+  });
+});

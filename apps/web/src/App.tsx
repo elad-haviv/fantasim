@@ -269,19 +269,25 @@ export function App() {
   }, [openText]);
   // The world is kept a moment after each change. `unsaved` is the change still waiting for that moment.
   const unsaved = useRef<WorldFile | null>(null);
+  // A world made with an older simulator says so until its history has been run again here (`rerun` names the
+  // world, by its creation time, whose history was). Until then the autosave keeps the older version too.
+  const [rerun, setRerun] = useState<string | null>(null);
+  const rerunNow = useRef(rerun);
+  rerunNow.current = rerun;
   const flush = useCallback((leaving: boolean) => {
     const w = unsaved.current;
     if (!w) return;
     unsaved.current = null;
-    if (leaving) autosaveNow(w);
-    else autosave(w).catch(() => undefined);
+    const older = simulatorChanged(w) && rerunNow.current !== w.created;
+    if (leaving) autosaveNow(w, older);
+    else autosave(w, older).catch(() => undefined);
   }, []);
   useEffect(() => {
     if (!loaded) return;
     unsaved.current = world;
     const id = setTimeout(() => flush(false), 600);
     return () => clearTimeout(id);
-  }, [world, loaded, flush]);
+  }, [world, loaded, flush, rerun]);
   // Leaving the page (a reload, a closed tab, another app on a phone) must not lose the change that was waiting.
   useEffect(() => {
     const onLeave = () => flush(true);
@@ -337,8 +343,6 @@ export function App() {
   // The history of this planet: run in a worker when asked for, read from here by the whole app.
   const prefsNow = useRef(prefs);
   prefsNow.current = prefs;
-  // A world made with an older simulator says so until its history has been run again here.
-  const [rerun, setRerun] = useState<string | null>(null);
   const olderSim = simulatorChanged(world) && rerun !== world.created ? (world.simulator ?? null) : null;
   const createdNow = useRef(world.created);
   createdNow.current = world.created;

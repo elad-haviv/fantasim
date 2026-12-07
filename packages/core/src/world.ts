@@ -717,8 +717,12 @@ function cleanSystem(raw: unknown, i: number, ids: Ids, found: Found): StarSyste
   };
 }
 
-/** Turn a world into the text of a .fantasim file, stamped with this app's versions. */
-export function serializeWorld(world: WorldFile, now: Date = new Date()): string {
+/**
+ * Turn a world into the text of a .fantasim file, stamped with this app's versions. `simulator` stamps another
+ * history simulator version instead: a world opened from an older simulator keeps saying so until its history has
+ * been run again here.
+ */
+export function serializeWorld(world: WorldFile, now: Date = new Date(), simulator: string = SIMULATOR_VERSION): string {
   // A picture a layer no longer uses (it was switched to a pattern or to one colour) is not written out.
   const lean = (b: Body): Body => {
     const stack = b.stack.some((l) => l.image && !usedImage(l)) ? b.stack.map((l) => (l.image && !usedImage(l) ? { ...l, image: null } : l)) : b.stack;
@@ -733,7 +737,7 @@ export function serializeWorld(world: WorldFile, now: Date = new Date()): string
     formatVersion: FORMAT_VERSION,
     app: APP_VERSION,
     generator: GENERATOR_VERSION,
-    simulator: SIMULATOR_VERSION,
+    simulator,
     modified: now.toISOString(),
   };
   return JSON.stringify(out, null, 2);

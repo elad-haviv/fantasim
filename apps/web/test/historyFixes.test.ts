@@ -258,3 +258,17 @@ describe('the map card links the states at war (#74)', () => {
     expect(found).toBe(1);
   });
 });
+
+describe('an older simulator is remembered across an autosave (#75)', () => {
+  it('keeps the opened version until the history is run again', async () => {
+    const { autosaveText } = await import('../src/storage');
+    const { newWorld, readWorld, simulatorChanged, SIMULATOR_VERSION } = await import('@fantasim/core');
+    const old = { ...newWorld(), simulator: 'history-1' };
+    const kept = readWorld(autosaveText(old, true)).world;
+    expect(kept.simulator).toBe('history-1');
+    expect(simulatorChanged(kept)).toBe(true);
+    const fresh = readWorld(autosaveText(old, false)).world;
+    expect(fresh.simulator).toBe(SIMULATOR_VERSION);
+    expect(simulatorChanged(fresh)).toBe(false);
+  });
+});
