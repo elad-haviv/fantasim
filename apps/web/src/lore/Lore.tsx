@@ -29,7 +29,7 @@ import { useHistory } from '../history/useHistory';
 import { isTyping } from '../keys';
 import { EntryView } from './Entry';
 import { SidePanel } from './Side';
-import { DEFAULT_FOLDER, KIND_WORD, begunBy, buildLoreIndex } from './index';
+import { KIND_WORD, begunBy, buildLoreIndex } from './index';
 import { allTags, emptyQuery, folderTree, parseQuery, search, type FolderNode } from './model';
 import type { EntryKind, LoreEntry, LoreIndex } from './types';
 import './lore.css';
@@ -196,7 +196,7 @@ export function Lore(props: LoreProps) {
                 id="lore-search"
                 type="search"
                 value={query}
-                placeholder="Search names, tags, fields"
+                placeholder="Search the lore"
                 aria-label="Search the encyclopaedia"
                 aria-describedby="lore-search-help"
                 onChange={(e) => setQuery(e.target.value)}
@@ -342,7 +342,7 @@ export function Lore(props: LoreProps) {
 
       {prefs.side ? (
         <SidePanel
-          entry={prefs.view === 'graph' && props.graph ? entry : entry}
+          entry={entry}
           index={index}
           world={world}
           tab={prefs.sideTab}
@@ -630,4 +630,3 @@ function FolderName({ name, onDone: done }: { name: string; onDone: (name: strin
   );
 }
 
-export { DEFAULT_FOLDER };

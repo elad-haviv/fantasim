@@ -3,6 +3,7 @@ import { addNote, blankRecord, cleanSim, currentBody, emptyLore, loreKey, newBod
 import { createHistory, nameOf, runTo, setRenames, type History } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
 import { begunBy, buildLoreIndex, completeLink, openLinkAt, parseWikilinks } from '../src/lore';
+import { folderTree, parseQuery, relationGroups, search } from '../src/lore/model';
 
 const NOW = '2026-01-01T00:00:00.000Z';
 const terrain = buildTerrain({ ...newBody('Continents', 7341), cells: 4000 });
@@ -163,5 +164,35 @@ describe('the lore index with a history', () => {
     for (let y = 100; y < 500; y += 40) buildLoreIndex(world, h, y);
     const each = (performance.now() - t0) / 10;
     expect(each).toBeLessThan(60);
+  });
+});
+
+describe('searching and relations in words', () => {
+  const ix = buildLoreIndex(world, h, 500);
+  it('reads tag, type, year and field filters', () => {
+    expect(parseQuery('grey tag:hero type:person year:300 house:"Grey Hall"')).toEqual({
+      words: ['grey'], tags: ['hero'], kinds: ['person'], fields: [{ name: 'house', value: 'grey hall' }], year: 300,
+    });
+    expect(parseQuery('type:towns').kinds).toEqual(['settlement']);
+  });
+  it('finds entries by type, field and year', () => {
+    const p = h.people.find((x) => x.born > 100 && x.born < 400)!;
+    const got = search(ix, parseQuery(`type:person born:${p.born}`), false);
+    expect(got.some((e) => e.id === p.id)).toBe(true);
+    expect(got.every((e) => e.kind === 'person' && String(e.fields.Born).includes(String(p.born)))).toBe(true);
+    const early = search(ix, parseQuery('type:settlement year:50'), false);
+    expect(early.every((e) => e.from !== null && e.from <= 50)).toBe(true);
+  });
+  it('words relations from both ends', () => {
+    const state = h.states.find((s) => s.ended === null)!;
+    const labels = relationGroups(ix, state.id).map((g) => g.label);
+    expect(labels).toContain('Rulers');
+    expect(labels).toContain('Settlements');
+  });
+  it('files entries in folders, with the notes and states first', () => {
+    const root = folderTree(ix.entries.values(), { entries: {}, folders: [{ id: 'f', name: 'Mine', parent: null }], images: {} });
+    expect(root.folders.find((f) => f.name === 'Mine')?.folderId).toBe('f');
+    expect(root.count).toBe(ix.entries.size);
+    expect(root.folders.find((f) => f.name === 'Places')!.folders.map((f) => f.name)).toEqual(['Landmarks', 'Settlements']);
   });
 });

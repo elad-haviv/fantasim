@@ -234,12 +234,33 @@ degrees) and every change is one step in the undo history. The model and its pur
 encyclopaedia entries and dating, which later milestones will use. Lines and zone edges follow great circles and are
 drawn on the 2D canvas over the map in every projection (`apps/web/src/marks/draw.ts`).
 
+## The encyclopaedia (Lore)
+
+The Lore workspace (2, or / to search from anywhere) is a wiki of the world: folders and search on the left, the
+entry in the middle with three tabs (its article, its Chronicle of events and its Relations, as family trees, lists of
+rulers or grouped links), and its facts, tags, pictures, backlinks and a small map of where it is on the right. [ and ]
+fold the two side columns. Every settlement, state, people, faith, person, house, war, discovery and landmark of the
+history has an entry, and so do the star systems, planets, moons, planes and your map marks; New note adds entries of
+your own. It follows the time bar: titles, facts and relations are those of the year on show, and what begins later is
+greyed or hidden, with nothing from later given away. Open in Map shows an entry on the map; Open in Lore on the map's
+card and in the Narrative entry opens it here. Search takes plain words and `tag:x`, `type:person`, `year:300` and
+`<field>:<value>` (such as `born:120`).
+
+Articles are Markdown with `[[Name]]` and `[[Name|shown text]]` links (typing `[[` suggests entries; a name that more
+than one entry has is linked by id). What you write is kept in the world file as `WorldFile.lore`
+(`packages/core/src/lore.ts`): records by key (the entry id, or `<body id>/<entry id>` for things of one body's history
+or map) with the article, tags, your own fields, the folder and pictures, plus your folders and a picture store.
+Simulated ids survive a rerun, so what you wrote stays with its entry; an entry whose thing is not in the history on
+hand is listed under "Not in this history". Every edit is a step in the undo history; typing in one article is one
+step. `buildLoreIndex(world, history, year)` in `apps/web/src/lore` gives the whole encyclopaedia as a `LoreIndex`
+(entries, links with the years they hold, chronicles, backlinks); the year-independent part is kept per history, so a
+rebuild while scrubbing takes about 10 ms for a 500-year history.
+
 ## Not in this milestone
 
 Star-system and galaxy maps, flat and disc worlds for planes, curved and angled labels, marks linked to entries or
 shown only in some years, the sky seen from the ground, paint layers, gradients along a drawn path, lakes, the
-history on screen (the engine is in `packages/sim`; the time bar, overlays and chronicle come next) and the
-encyclopaedia all come later. See the design document for the plan.
+history on screen (the engine is in `packages/sim`; the time bar, overlays and chronicle come next) all come later. See the design document for the plan.
 
 ## Deploying
 

@@ -10,10 +10,10 @@
  */
 import {
   annotationCentre, annotationName, annotationsOf, currentBody, listBodies, loreKey, loreOf, isBodyScoped,
-  type Annotation, type Lore, type LoreRecord, type WorldFile,
+  type Lore, type LoreRecord, type WorldFile,
 } from '@fantasim/core';
 import {
-  entityOf, eventText, nameOf, popAt, roleAt, titleAt, valueAt, STATE_TIERS,
+  eventText, nameOf, popAt, roleAt, titleAt, valueAt, STATE_TIERS,
   type EntityKind, type History, type NameSpan, type Timeline,
 } from '@fantasim/sim';
 import { EventIndex, idsOf } from '../narrative/model';
@@ -383,7 +383,6 @@ const KIND_RANK: Partial<Record<EntryKind, number>> = { note: 0, state: 1, settl
 export function buildLoreIndex(world: WorldFile, history: History | null, year: number): LoreIndex {
   const body = currentBody(world);
   const lore = loreOf(world);
-  markEntries.clear();
   const entries = new Map<string, LoreEntry>();
   const allLinks: LoreLink[] = [];
   const keyOf = (id: string) => loreKey(id, isBodyScoped(id) ? body.id : null);
@@ -430,7 +429,6 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
     e.to = spoilerFree(m.to ?? null);
     entries.set(id, e);
     if (m.entryId) allLinks.push({ from: id, to: m.entryId, kind: 'relation', label: 'marks', since: m.from ?? null, until: m.to ?? null });
-    markEntries.set(id, m);
   }
 
   // The history.
@@ -581,16 +579,8 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
   }
 }
 
-/** Marks seen by the last build, by entry id, so the UI can open a mark's card. */
-const markEntries = new Map<string, Annotation>();
-/** The mark behind a `mark:` entry of the last index built. */
-export const markOf = (id: string): Annotation | undefined => markEntries.get(id);
-
 /** A record for an entry, as the world file keeps it: the one there, or a blank one to start from. */
 export function recordFor(world: WorldFile, e: LoreEntry): { key: string; record: LoreRecord | null } {
   const key = e.key ?? loreKey(e.id, isBodyScoped(e.id) ? currentBody(world).id : null);
   return { key, record: loreOf(world).entries[key] ?? null };
 }
-
-/** Whether an id names something in this history. */
-export const inHistory = (h: History, id: string): boolean => entityOf(h, id) !== null;
