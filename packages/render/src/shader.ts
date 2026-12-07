@@ -194,7 +194,7 @@ void main(){
    if(land){col=biome(t,m,e,true)*(.42+.8*sh);}
    else{col=mix(vec3(.10,.36,.50),vec3(.02,.09,.22),smoothstep(0.,.45,-e));col=mix(col,vec3(.22,.55,.6),(1.-smoothstep(0.,.06,-e))*.6);
     // sea ice thins out into the water over a band of temperature, whiter where it is colder: pack ice, not a painted cap
-    float si=1.-smoothstep(.035,.105,t);col=mix(col,mix(vec3(.74,.84,.90),vec3(.93,.95,.97),1.-smoothstep(.0,.06,t)),si*si*.9);}}
+    float si=1.-smoothstep(.015,.19,t);col=mix(col,mix(vec3(.70,.82,.90),vec3(.93,.95,.97),1.-smoothstep(.0,.07,t)),si*.9);}}
  else if(land){col=mix(paper,biome(t,m,e,false)*(1.+grain*.04),.62);col*=mix(1.,.5+.62*sh,.75);
    float rk=smoothstep(.5,.75,e);col=mix(col,col*(.86+.14*step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)*.25))),rk*.5);}
  else{col=mix(vec3(.80,.845,.80),vec3(.69,.775,.775),smoothstep(0.,.6,-e))*(1.+grain*.045);if(seaice)col=mix(col,vec3(.95,.95,.93),.8);

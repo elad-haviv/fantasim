@@ -437,10 +437,10 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 
 /* Things over the map give each other room. The legend rises above the tool's hint bar; while a card is open on the
    right, the Start here card moves to the left, past the legend when there is one. */
-.stage:has(.tool-hint) .legend { bottom: 68px; max-height: calc(100% - 146px); }
+.stage:has(.tool-hint) .legend { bottom: 78px; max-height: calc(100% - 156px); }
 .stage:has(.mark-card, .entity-card) .coach { right: auto; left: 84px; }
 .stage:has(.legend):has(.mark-card, .entity-card) .coach { left: 328px; max-width: calc(100% - 328px - 342px); }
-.stage:has(.tool-hint) .coach { bottom: 68px; }
+.stage:has(.tool-hint) .coach { bottom: 78px; }
 
 /* Every part of the app has its place in the grid, so a docked panel can take a column of its own. */
 .app > .topbar { grid-row: 1; grid-column: 1 / -1; }
