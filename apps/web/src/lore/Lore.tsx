@@ -61,6 +61,8 @@ export interface LoreProps {
   say: (text: string, bad?: boolean) => void;
   /** Changes each time "/" asks for the search box. */
   searchFocus: number;
+  /** Changes each time another workspace asks to show the selected entry (Open in Lore): the middle then shows the entry, not the graph. */
+  showEntry?: number;
   /** The centre's "Graph" view, when there is one. */
   graph?: (p: LoreSlotProps) => ReactNode;
   /** More tabs for the right column, after "Details". */
@@ -98,6 +100,8 @@ function loadPrefs(): Prefs {
 const now = () => new Date().toISOString();
 /** The last press of "/" the search box answered. */
 let searchHandled = 0;
+/** The last Open in Lore the middle answered. */
+let entryHandled = 0;
 const FOLDER_SHOWN = 150;
 
 export function Lore(props: LoreProps) {
@@ -123,16 +127,27 @@ export function Lore(props: LoreProps) {
   const [editing, setEditing] = useState<string | null>(null);
 
   // "/" from anywhere brings the search box.
+  const wantSearch = useRef(false);
   useEffect(() => {
     // Only a new press: coming back to Lore later does not take the focus again.
     if (props.searchFocus === searchHandled) return;
     searchHandled = props.searchFocus;
+    wantSearch.current = true;
     setPrefs({ tree: true });
-    requestAnimationFrame(() => {
-      searchBox.current?.focus();
-      searchBox.current?.select();
-    });
   }, [props.searchFocus, setPrefs]);
+  // Open in Lore shows the entry itself, even when the graph was on show.
+  useEffect(() => {
+    if (props.showEntry === undefined || props.showEntry === entryHandled) return;
+    entryHandled = props.showEntry;
+    setPrefs({ view: 'entry' });
+  }, [props.showEntry, setPrefs]);
+  // The box may only be there after the folded column has opened, so the focus waits for it.
+  useEffect(() => {
+    if (!wantSearch.current || !searchBox.current) return;
+    wantSearch.current = false;
+    searchBox.current.focus();
+    searchBox.current.select();
+  });
   // [ and ] fold the folders and the right column.
   const prefsNow = useRef(prefs);
   prefsNow.current = prefs;
@@ -202,7 +217,7 @@ export function Lore(props: LoreProps) {
         <div className="lore-local-graph">
           <div className="seg" role="group" aria-label="Steps out">
             {([1, 2] as const).map((d) => (
-              <button key={d} aria-pressed={prefs.depth === d} onClick={() => setPrefs({ depth: d })}>{d === 1 ? 'One step' : 'Two steps'}</button>
+              <button key={d} type="button" className={prefs.depth === d ? 'on' : ''} aria-pressed={prefs.depth === d} onClick={() => setPrefs({ depth: d })}>{d === 1 ? 'One step' : 'Two steps'}</button>
             ))}
           </div>
           <WorldGraph index={p.index} selected={p.selected} onSelect={p.onSelect} onOpen={openEntry} focus={p.selected} depth={prefs.depth} compact colourBy={prefs.colourBy} />
@@ -302,7 +317,7 @@ export function Lore(props: LoreProps) {
                   </option>
                 ))}
               </select>
-              <select aria-label="Entries that begin later" value={prefs.later} onChange={(e) => setPrefs({ later: e.target.value as Prefs['later'] })} title="Entries that begin after the year on the time bar">
+              <select className="lore-later" aria-label="Entries that begin later" value={prefs.later} onChange={(e) => setPrefs({ later: e.target.value as Prefs['later'] })} title="Entries that begin after the year on the time bar">
                 <option value="grey">Later ones greyed</option>
                 <option value="hide">Later ones hidden</option>
               </select>
@@ -370,9 +385,8 @@ export function Lore(props: LoreProps) {
             </button>
             <button
               type="button"
-              className={prefs.view === 'graph' && props.graph ? 'on' : ''}
+              className={prefs.view === 'graph' ? 'on' : ''}
               aria-pressed={prefs.view === 'graph'}
-              disabled={false}
               onClick={() => setPrefs({ view: 'graph' })}
               title="The world as a graph of links"
             >
@@ -517,6 +531,26 @@ function Tree(p: TreeProps) {
       return n;
     });
   }, [selPath]);
+  // A folder being named is shown: the folders above it open, so its name box is in sight.
+  const naming = p.renaming;
+  const folders = p.lore.folders;
+  useEffect(() => {
+    if (!naming) return;
+    const byId = new Map(folders.map((f) => [f.id, f]));
+    const names: string[] = [];
+    for (let f = byId.get(naming), n = 0; f && n <= folders.length; f = f.parent ? byId.get(f.parent) : undefined, n++) names.unshift(f.name);
+    const keys = names.slice(0, -1).map((_, i) => names.slice(0, i + 1).join('/'));
+    setOpen((o) => {
+      if (keys.every((k) => o.has(k))) return o;
+      const n = new Set(o);
+      for (const k of keys) n.add(k);
+      return n;
+    });
+  }, [naming, folders]);
+  useEffect(() => {
+    if (!naming) return;
+    requestAnimationFrame(() => document.querySelector('.lore-folder-edit input')?.scrollIntoView({ block: 'nearest' }));
+  }, [naming, open]);
   useEffect(() => {
     if (!p.selected) return;
     const el = document.querySelector('.lore-tree .lore-row.on');

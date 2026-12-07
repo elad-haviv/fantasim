@@ -205,6 +205,7 @@ export function App() {
   // The entry open in Lore. It follows the selection on the map and in the Narrative, and leads it for things of the history.
   const [loreSel, setLoreSel] = useState<string | null>(null);
   const [loreFocus, setLoreFocus] = useState(0);
+  const [loreShow, setLoreShow] = useState(0);
   const here = currentRef(world);
   const body = here.body;
   const packed = useMemo(() => packStack(body), [body]);
@@ -442,6 +443,7 @@ export function App() {
   const openInLore = useCallback(
     (id: string) => {
       setLoreSel(id);
+      setLoreShow((n) => n + 1);
       setPrefs({ workspace: 'lore' });
     },
     [setPrefs],
@@ -806,6 +808,7 @@ export function App() {
             onOpenInMap={openLoreInMap}
             say={say}
             searchFocus={loreFocus}
+            showEntry={loreShow}
           />
         </div>
       )}
