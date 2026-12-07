@@ -21,7 +21,18 @@ export function meaningOf(h: History, id: string, year = Infinity): Gloss | null
   if (g) return now.includes(g.word) ? g : null;
   const ref = h.index[id];
   if (ref?.kind !== 'person') return null;
-  const p = h.people[ref.idx];
+  // A given name never changes, so its meaning is worked out once per history.
+  let seen = givenCache.get(h);
+  if (!seen) givenCache.set(h, (seen = new Map()));
+  if (seen.has(id)) return seen.get(id)!;
+  const g2 = givenMeaning(h, h.people[ref.idx]);
+  seen.set(id, g2);
+  return g2;
+}
+
+const givenCache = new WeakMap<History, Map<string, Gloss | null>>();
+
+function givenMeaning(h: History, p: History['people'][number]): Gloss | null {
   // Given names come from a pool of 36 per culture and sex; find the slot, in the person's culture or an ancestor's.
   for (let cu = cultureOf(h, p.culture), depth = 0; cu && depth < 8; cu = cultureOf(h, cu.parent), depth++) {
     for (let slot = 0; slot < 36; slot++) {
