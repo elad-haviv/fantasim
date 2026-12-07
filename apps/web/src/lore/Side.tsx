@@ -23,6 +23,8 @@ export interface SidePanelProps {
   onLore: (lore: LoreData | null, tag?: string, full?: string) => void;
   onFold: () => void;
   say: (text: string, bad?: boolean) => void;
+  /** Fly the map to the entry, in the year in view. */
+  onOpenInMap?: (e: LoreEntry) => void;
 }
 
 export function SidePanel(p: SidePanelProps) {
@@ -60,7 +62,7 @@ function Details(p: SidePanelProps & { entry: LoreEntry }) {
         {later ? (
           <p className="lore-quiet">Not yet in the world in year {index.year}.</p>
         ) : e.at && e.at.body === index.body ? (
-          <Locator terrain={H.terrain} at={e.at} />
+          <Locator terrain={H.terrain} at={e.at} onMap={p.onOpenInMap ? () => p.onOpenInMap!(e) : undefined} />
         ) : (
           <p className="lore-quiet">It has no place on the map. Open in Map works for entries with a place.</p>
         )}
@@ -312,7 +314,7 @@ function landOf(t: Terrain): ImageData {
 }
 
 /** A small flat map of the whole body with the entry's place marked. */
-function Locator({ terrain, at }: { terrain: Terrain | null; at: EntryPlace | null }) {
+function Locator({ terrain, at, onMap }: { terrain: Terrain | null; at: EntryPlace | null; onMap?: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const land = useMemo(() => (terrain ? landOf(terrain) : null), [terrain]);
   useEffect(() => {
@@ -353,8 +355,14 @@ function Locator({ terrain, at }: { terrain: Terrain | null; at: EntryPlace | nu
   const label = at ? `Where it is: ${Math.abs(at.lat).toFixed(0)}° ${at.lat >= 0 ? 'N' : 'S'}, ${Math.abs(at.lon).toFixed(0)}° ${at.lon >= 0 ? 'E' : 'W'}` : 'A map of the whole planet';
   return (
     <figure className="lore-locator">
-      <canvas ref={canvas} width={W} height={Hh} role="img" aria-label={label} />
-      {at && <figcaption>{label.replace('Where it is: ', '')}</figcaption>}
+      {onMap ? (
+        <button type="button" className="lore-locator-go" onClick={onMap} title="Fly the map here, in the year on the time bar">
+          <canvas ref={canvas} width={W} height={Hh} role="img" aria-label={label} />
+        </button>
+      ) : (
+        <canvas ref={canvas} width={W} height={Hh} role="img" aria-label={label} />
+      )}
+      {at && <figcaption>{label.replace('Where it is: ', '')}{onMap ? '. Click the map to fly there.' : ''}</figcaption>}
       {!terrain && <figcaption className="lore-quiet">The land shows once the planet’s cells are built.</figcaption>}
     </figure>
   );

@@ -85,7 +85,8 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
   if (ref.kind === 'settlement' || ref.kind === 'state') {
     const rec = ref.kind === 'settlement' ? history.settlements[ref.idx] : history.states[ref.idx];
     gone.push(['Founded', `Year ${rec.founded}`]);
-    if (rec.ended !== null) gone.push(['Ended', `Year ${rec.ended}${rec.endCause ? ` (${rec.endCause})` : ''}`]);
+    // Nothing after the year in view is given away.
+    if (rec.ended !== null && rec.ended <= view.year) gone.push(['Ended', `Year ${rec.ended}${rec.endCause ? ` (${rec.endCause})` : ''}`]);
     if (ref.kind === 'settlement') place = { lon: history.settlements[ref.idx].lon, lat: history.settlements[ref.idx].lat };
   } else if (ref.kind === 'person') {
     // A notable person: who they were in this year, or at the end of their life.
@@ -106,7 +107,7 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
       kind: p.born > y ? `Person, not yet born in year ${y}` : `${titleAt(history, p, at)}${dead ? `, died ${p.died}` : p.faded !== null && p.faded <= y ? ', lost to the record' : `, aged ${y - p.born}`}`,
       place: town ? { lon: town.lon, lat: town.lat } : null,
       rows: [
-        ['Lived', p.died !== null ? `Years ${p.born} to ${p.died}` : `Born in year ${p.born}`],
+        ['Lived', dead ? `Years ${p.born} to ${p.died}` : `Born in year ${p.born}`],
         link('House', p.family),
         ...(town ? [link(dead ? 'Last home' : 'Home', town.id)] : []),
         ...kin('Parents', [p.father, p.mother]), ...kin('Married', p.spouses), ...kin('Children', p.children),
@@ -117,7 +118,8 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
   } else if (ref.kind === 'family') {
     const f = history.families[ref.idx];
     const living = view.people.filter((p) => p.family === id).length;
-    gone.push(['Began', `Year ${f.founded}`], ['Founder', cap(nameOf(history, f.founder, view.year)), f.founder], ['Living', `${living} of ${f.members.length} on record`]);
+    const known = f.members.filter((m) => history.index[m] && history.people[history.index[m].idx].born <= view.year).length;
+    gone.push(['Began', `Year ${f.founded}`], ['Founder', cap(nameOf(history, f.founder, view.year)), f.founder], ['Living', `${living} of ${known} on record`]);
     return { title: cap(nameOf(history, id, view.year)), kind: 'House', rows: gone, place: null };
   } else if (ref.kind === 'discovery') {
     const d = view.discoveries.find((x) => x.id === id);
@@ -125,7 +127,7 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
     return { title: cap(nameOf(history, id, view.year)), kind: d && d.year !== null ? 'Discovery' : `Discovery, not yet made in year ${view.year}`, rows: gone, place: null };
   } else if (ref.kind === 'war') {
     const w = history.wars[ref.idx];
-    gone.push(['Fought', w.end === null ? `From year ${w.start}` : `Years ${w.start} to ${w.end}`]);
+    gone.push(['Fought', w.end === null || w.end > view.year ? `From year ${w.start}` : `Years ${w.start} to ${w.end}`]);
   }
   const before = (ref.kind === 'settlement' && history.settlements[ref.idx].founded > view.year) || (ref.kind === 'state' && history.states[ref.idx].founded > view.year);
   return {

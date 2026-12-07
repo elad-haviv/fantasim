@@ -1,14 +1,14 @@
 /** The middle of the Lore workspace: one entry, with its article, its chronicle and its relations. */
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as RKeyboardEvent, type ReactNode } from 'react';
-import { LORE_LIMITS, loreOf, withoutRecord, type Lore as LoreData, type LoreRecord, type WorldFile } from '@fantasim/core';
-import { nameOf, type History } from '@fantasim/sim';
+import { LORE_LIMITS, loreOf, withRecord, withoutRecord, type Lore as LoreData, type LoreRecord, type WorldFile } from '@fantasim/core';
+import { languageOf, nameOf, type History } from '@fantasim/sim';
 import { NameLock } from '../history/NameLock';
 import { useHistory } from '../history/useHistory';
 import { dynastyTree, kinAround, rulersOf, type KinCard, type TreeNode } from '../narrative/model';
 import { Markdown, type LinkTarget } from './Markdown';
-import { KIND_WORD, begunBy } from './index';
-import { relationGroups, suggest, yearsText } from './model';
-import type { LoreEntry, LoreIndex } from './types';
+import { KIND_WORD, begunBy, languageName } from './index';
+import { relationGroups, suggest, withRenamedLinks, yearsText } from './model';
+import type { ChronicleLine, LoreEntry, LoreIndex } from './types';
 import { completeLink, fold, openLinkAt } from './wikilinks';
 
 type Patch = Partial<Omit<LoreRecord, 'id' | 'body' | 'created'>>;
@@ -76,7 +76,7 @@ export function EntryView(p: EntryViewProps) {
             Open in Map
           </button>
           <MoveTo entry={e} lore={lore} onMove={(folder) => p.onEdit(e, { folder })} />
-          {e.kind === 'note' && (
+          {(e.kind === 'note' || e.missing) && (
             <button
               type="button"
               className="danger"
@@ -85,9 +85,9 @@ export function EntryView(p: EntryViewProps) {
                 p.onSelect(null);
                 p.say(`Deleted “${e.title}”. Undo brings it back.`);
               }}
-              title="Delete this note. Undo brings it back."
+              title={e.kind === 'note' ? 'Delete this note. Undo brings it back.' : 'Delete what you wrote about it. Undo brings it back.'}
             >
-              Delete note
+              {e.kind === 'note' ? 'Delete note' : 'Delete entry'}
             </button>
           )}
         </div>
@@ -104,7 +104,21 @@ export function EntryView(p: EntryViewProps) {
       </div>
       <div className="lore-tabpanel" id="lore-tabpanel" role="tabpanel" aria-labelledby={`lore-tab-${p.tab}`}>
         {p.tab === 'article' && <Article {...p} link={link} later={later} />}
-        {p.tab === 'chronicle' && <ChronicleTab e={e} index={index} history={history} later={later} onSelect={p.onSelect} onYear={H.setYear} />}
+        {p.tab === 'chronicle' && (
+          <ChronicleTab
+            e={e}
+            index={index}
+            history={history}
+            later={later}
+            onSelect={p.onSelect}
+            onYear={H.setYear}
+            onPlace={(at, y) => {
+              // Clicking where a line happened flies the map there, at that year.
+              H.setYear(y);
+              H.focusOnMap(at, { zoom: 3 });
+            }}
+          />
+        )}
         {p.tab === 'relations' && <Relations e={e} index={index} history={history} later={later} onSelect={p.onSelect} onYear={H.setYear} />}
       </div>
     </article>
@@ -177,6 +191,7 @@ function Article(p: EntryViewProps & { link: LinkTarget; later: boolean }) {
           </button>
         </div>
       )}
+      {e.kind === 'culture' && !e.missing && <Tongue id={e.id} year={p.index.year} onSelect={p.onSelect} known={(id) => p.index.entries.get(id)?.exists !== false} />}
       {pics.length > 1 && (
         <div className="lore-gallery" aria-label="More pictures">
           {pics.slice(1).map((im) => (
@@ -188,6 +203,111 @@ function Article(p: EntryViewProps & { link: LinkTarget; later: boolean }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** A people's tongue, as the simulation made it: how it sounds, its root words, and the names it gave. */
+function Tongue({ id, year, onSelect, known }: { id: string; year: number; onSelect: (id: string) => void; known: (id: string) => boolean }) {
+  const H = useHistory();
+  const h = H.history ?? H.kept;
+  const lang = useMemo(() => (h && h.index[id] ? languageOf(h, id, year, 40) : null), [h, id, year]);
+  // Nothing named only after the year in view.
+  const names = lang ? lang.names.filter((n) => known(n.id)).slice(0, 12) : [];
+  if (!h || !lang) return null;
+  const tongue = (cid: string | null) => (cid && h.index[cid] ? languageName(h, cid, year) : null);
+  return (
+    <section className="lore-section lore-tongue" aria-labelledby="lore-tongue">
+      <h3 id="lore-tongue">{lang.name.charAt(0).toUpperCase() + lang.name.slice(1)}</h3>
+      <p>{lang.sound}</p>
+      <dl className="lore-groups">
+        <div>
+          <dt>Syllables</dt>
+          <dd>{lang.syllable}</dd>
+        </div>
+        <div>
+          <dt>Sounds</dt>
+          <dd>
+            {lang.consonants.join(' ')} · {lang.vowels.join(' ')}
+          </dd>
+        </div>
+        {lang.spelling.length > 0 && (
+          <div>
+            <dt>Spelling</dt>
+            <dd>{lang.spelling.map((x) => x.charAt(0).toUpperCase() + x.slice(1)).join('. ')}.</dd>
+          </div>
+        )}
+        {lang.parent && tongue(lang.parent) && (
+          <div>
+            <dt>Grew out of</dt>
+            <dd>
+              <button type="button" className="link" onClick={() => onSelect(lang.parent!)}>
+                {tongue(lang.parent)}
+              </button>
+            </dd>
+          </div>
+        )}
+        {lang.changes.length > 0 && (
+          <div>
+            <dt>Sound changes</dt>
+            <dd>{lang.changes.join('; ')}</dd>
+          </div>
+        )}
+        {lang.daughters.length > 0 && (
+          <div>
+            <dt>Gave rise to</dt>
+            <dd>
+              {lang.daughters.map((d, i) => (
+                <span key={d}>
+                  {i > 0 && ', '}
+                  <button type="button" className="link" onClick={() => onSelect(d)}>
+                    {tongue(d)}
+                  </button>
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
+        <div>
+          <dt>Endings</dt>
+          <dd>
+            {[
+              `Peoples -${lang.endings.people}`,
+              lang.endings.women.length ? `women ${lang.endings.women.map((x) => '-' + x).join(', ')}` : '',
+              lang.endings.men.length ? `men ${lang.endings.men.map((x) => '-' + x).join(', ')}` : '',
+            ].filter(Boolean).join('; ')}
+          </dd>
+        </div>
+        {lang.words.length > 0 && (
+          <div>
+            <dt>Words</dt>
+            <dd>
+              {lang.words.slice(0, 16).map((w, i) => (
+                <span key={w.word + i}>
+                  {i > 0 && ', '}
+                  <i>{w.word}</i> ‘{w.meaning}’
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
+        {names.length > 0 && (
+          <div>
+            <dt>Names in it</dt>
+            <dd>
+              {names.map((n, i) => (
+                <span key={n.id}>
+                  {i > 0 && ', '}
+                  <button type="button" className="link" onClick={() => onSelect(n.id)}>
+                    {n.name.charAt(0).toUpperCase() + n.name.slice(1)}
+                  </button>{' '}
+                  ‘{n.meaning}’
+                </span>
+              ))}
+            </dd>
+          </div>
+        )}
+      </dl>
+    </section>
   );
 }
 
@@ -211,6 +331,30 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
   const open = closed ? null : openLinkAt(text, caret);
   const options = useMemo(() => (open ? suggest(index, open.query, 8) : []), [open?.query, index]);
   useEffect(() => setPick(0), [open?.query]);
+  // A note's title, as it was when you began to change it. Once you leave the box, links to that name follow the new one.
+  const titleAtStart = useRef(e.title);
+  const latest = useRef(p);
+  latest.current = p;
+  const settleTitle = (typed?: string) => {
+    const q = latest.current;
+    const was = titleAtStart.current;
+    const now = (typed ?? q.entry.title).trim() || 'Untitled note';
+    titleAtStart.current = now;
+    let lore = loreOf(q.world);
+    const r = q.entry.key ? lore.entries[q.entry.key] : undefined;
+    if (r && r.title !== now) lore = withRecord(lore, q.entry.key!, r, { title: now }, new Date().toISOString()) ?? lore;
+    // Only when no other entry answers to the old name, so a link meant for another is never moved.
+    const other = q.index.byTitle(was);
+    if (fold(was) !== fold(now) && (!other || other.id === q.entry.id)) lore = withRenamedLinks(lore, was, now);
+    if (lore !== loreOf(q.world)) q.onLore(lore, `lore-title:${q.entry.key}`);
+  };
+  useEffect(
+    () => () => {
+      if (latest.current.entry.kind === 'note' && fold(titleAtStart.current) !== fold(latest.current.entry.title)) settleTitle();
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   // A new note starts with its title ready to type over.
   useEffect(() => {
     if (e.kind === 'note' && e.title === 'New note') titleBox.current?.select();
@@ -290,7 +434,7 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
               value={e.title}
               maxLength={LORE_LIMITS.title}
               onChange={(ev) => p.onEdit(e, { title: ev.target.value }, `lore-title:${e.key}`)}
-              onBlur={(ev) => !ev.target.value.trim() && p.onEdit(e, { title: 'Untitled note' })}
+              onBlur={(ev) => settleTitle(ev.target.value)}
               onKeyDown={(ev) => ev.stopPropagation()}
             />
           </label>
@@ -373,36 +517,33 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
 
 // ---- the chronicle ----
 
-/** A line of the chronicle with the names in it as links. */
-function Linked({ text, refs, history, year, onSelect }: { text: string; refs: string[]; history: History | null; year: number; onSelect: (id: string) => void }) {
-  if (!history || !refs.length) return <>{text}</>;
-  const names = refs.map((id) => ({ id, name: nameOf(history, id, year) })).filter((x) => x.name.length > 1).sort((a, b) => b.name.length - a.name.length);
-  const out: ReactNode[] = [];
-  let rest = text, k = 0;
-  while (rest) {
-    let best: { at: number; id: string; len: number } | null = null;
-    const low = rest.toLowerCase();
-    for (const n of names) {
-      const at = low.indexOf(n.name.toLowerCase());
-      if (at >= 0 && (!best || at < best.at)) best = { at, id: n.id, len: n.name.length };
-    }
-    if (!best) {
-      out.push(rest);
-      break;
-    }
-    if (best.at > 0) out.push(rest.slice(0, best.at));
-    const id = best.id;
-    out.push(
-      <button key={k++} type="button" className="link" onClick={() => onSelect(id)}>
-        {rest.slice(best.at, best.at + best.len)}
-      </button>,
-    );
-    rest = rest.slice(best.at + best.len);
-  }
-  return <>{out}</>;
+/** A line of the chronicle with the names in it as links: exactly the names the event recorded, never a name inside another word. */
+function Linked({ line, here, onSelect }: { line: ChronicleLine; here: string; onSelect: (id: string) => void }) {
+  if (!line.parts) return <>{line.text}</>;
+  return (
+    <>
+      {line.parts.map((p, i) =>
+        p.id && p.id !== here ? (
+          <button key={i} type="button" className="link" onClick={() => onSelect(p.id!)}>
+            {p.text}
+          </button>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
+  );
 }
 
-function ChronicleTab({ e, index, history, later, onSelect, onYear }: { e: LoreEntry; index: LoreIndex; history: History | null; later: boolean; onSelect: (id: string) => void; onYear: (y: number) => void }) {
+function ChronicleTab({ e, index, history, later, onSelect, onYear, onPlace }: {
+  e: LoreEntry;
+  index: LoreIndex;
+  history: History | null;
+  later: boolean;
+  onSelect: (id: string) => void;
+  onYear: (y: number) => void;
+  onPlace: (at: { lon: number; lat: number }, year: number) => void;
+}) {
   const lines = useMemo(() => index.chronicle(e.id), [index, e.id]);
   if (later) return <p className="lore-quiet">Its story begins after year {index.year}.</p>;
   if (!lines.length) {
@@ -424,8 +565,15 @@ function ChronicleTab({ e, index, history, later, onSelect, onYear }: { e: LoreE
             {l.year}
           </button>
           <span>
-            <Linked text={l.text} refs={l.refs} history={history} year={l.year} onSelect={onSelect} />
+            <Linked line={l} here={e.id} onSelect={onSelect} />
           </span>
+          {l.at ? (
+            <button type="button" className="lore-chron-map" onClick={() => onPlace(l.at!, l.year)} title={`Fly the map to where this happened, in year ${l.year}`}>
+              Map
+            </button>
+          ) : (
+            <span />
+          )}
         </li>
       ))}
     </ol>

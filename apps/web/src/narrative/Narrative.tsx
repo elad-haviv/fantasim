@@ -27,6 +27,9 @@ export interface NarrativeProps {
   onRun?: (() => void) | null;
   /** Open an entry in the Lore workspace. */
   onOpenInLore?: (id: string) => void;
+  /** The selection shared with the Map and Lore: what is open in the drawer, and how to change it. */
+  selected?: string | null;
+  onSelect?: (id: string) => void;
 }
 
 interface Prefs {
@@ -69,7 +72,7 @@ const CAST_CAP = 60;
 const hueColor = (hue: number) => `hsl(${Math.round(hue * 360)} 48% 40%)`;
 
 /** The Narrative workspace: the chronicle as a scrolling annal, with the cast, followed threads, what changed and the numbers over time beside it. */
-export function Narrative({ history, year, onYear, onShowOnMap, running, stale = null, onRun = null, onOpenInLore }: NarrativeProps) {
+export function Narrative({ history, year, onYear, onShowOnMap, running, stale = null, onRun = null, onOpenInLore, selected = null, onSelect }: NarrativeProps) {
   const [prefs, setPrefs] = useState<Prefs>(() => {
     const p = loadJson(PREFS_KEY, DEFAULT_PREFS);
     return { ...p, size: ([0, 1, 2] as const).includes(p.size) ? p.size : 0, zoom: ZOOMS.includes(p.zoom) ? p.zoom : 'years', cast: CAST_MODES.includes(p.cast) ? p.cast : 'rulers', sideW: Math.max(SIDE_MIN, Math.min(SIDE_MAX, Number(p.sideW) || 340)) };
@@ -103,7 +106,7 @@ export function Narrative({ history, year, onYear, onShowOnMap, running, stale =
           </button>
         </div>
       )}
-      <Loaded history={history} year={year} onYear={onYear} onShowOnMap={onShowOnMap} running={running} prefs={prefs} set={set} onOpenInLore={onOpenInLore} />
+      <Loaded history={history} year={year} onYear={onYear} onShowOnMap={onShowOnMap} running={running} prefs={prefs} set={set} onOpenInLore={onOpenInLore} selected={selected} onSelect={onSelect} />
     </div>
   );
 }
@@ -114,7 +117,7 @@ interface LoadedProps extends Omit<NarrativeProps, 'history' | 'terrain'> {
   set: (patch: Partial<Prefs>) => void;
 }
 
-function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs, set, onOpenInLore }: LoadedProps) {
+function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs, set, onOpenInLore, selected, onSelect }: LoadedProps) {
   const year = Math.round(Math.max(h.startYear, Math.min(h.year, yearIn)));
   const followKey = `fantasim.narrative.follows:${h.settings.seed}:${h.cells}`;
   const [follows, setFollows] = useState<string[]>(() => loadJson<{ ids: string[] }>(followKey, { ids: [] }).ids.filter((id) => typeof id === 'string'));
@@ -122,7 +125,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
   const [query, setQuery] = useState('');
   const [focus, setFocus] = useState<string | null>(null);
   /** The open entry last, the ones it was reached through before it. */
-  const [trail, setTrail] = useState<string[]>([]);
+  const [trail, setTrail] = useState<string[]>(() => (selected && h.index[selected] ? [selected] : []));
   const open = trail.length ? trail[trail.length - 1] : null;
   const root = useRef<HTMLDivElement>(null);
 
@@ -159,6 +162,21 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
     return next;
   }), [followKey]);
   const openEntry = useCallback((id: string) => setTrail((t) => (t[t.length - 1] === id ? t : [...t.filter((x) => x !== id), id].slice(-12))), []);
+  // One selection across the workspaces: a pick on the Map or in Lore opens here, and what opens here is picked there.
+  const seen = useRef(selected);
+  useEffect(() => {
+    // Only a new pick: a closed drawer stays closed while the history grows.
+    if (selected === seen.current) return;
+    seen.current = selected;
+    if (selected && h.index[selected]) openEntry(selected);
+  }, [selected, h, openEntry]);
+  const told = useRef(onSelect);
+  told.current = onSelect;
+  useEffect(() => {
+    if (open && open !== selected) told.current?.(open);
+    // Only a change here is told: a change there has already been taken up above.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
   const showOnMap = useCallback((cell: number, id?: string) => onShowOnMap({ cell, entityId: id }), [onShowOnMap]);
   const showEntity = useCallback((id: string) => {
     const cell = cellOf(h, id, year);
