@@ -1,6 +1,6 @@
 /// The history runs here, off the main thread: the page stays smooth while centuries pass, and a year can be asked
 /// for at any moment, during a run too.
-import { createHistory, runToAsync, viewAt, viewTransferables, type History, type SimTerrain } from '@fantasim/sim';
+import { createHistory, runToAsync, setRenames, viewAt, viewTransferables, type History, type SimTerrain } from '@fantasim/sim';
 import type { FromWorker, ToWorker } from './protocol';
 
 const ctx = self as unknown as {
@@ -55,6 +55,11 @@ ctx.onmessage = (e) => {
       target = Math.max(history.startYear, m.settings.runTo);
       ctx.postMessage({ type: 'begun', job: m.job, fields: history.fields });
       void run(m.job);
+    } else if (m.type === 'adopt') {
+      job = m.job;
+      terrain = m.terrain;
+      history = m.history;
+      target = history.year;
     } else if (m.type === 'drop') {
       if (m.job >= job) {
         job = m.job;
@@ -66,6 +71,8 @@ ctx.onmessage = (e) => {
     } else if (m.type === 'more') {
       target = Math.max(target, m.year);
       void run(m.job);
+    } else if (m.type === 'renames') {
+      setRenames(history, m.authored);
     } else if (m.type === 'view') {
       const view = viewAt(history, m.year);
       ctx.postMessage({ type: 'view', job: m.job, req: m.req, view }, viewTransferables(view));

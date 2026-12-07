@@ -13,6 +13,7 @@ import { rotatePoints, setPoints } from './marks/move';
 import type { YearView } from '@fantasim/sim';
 import { DATA_W, dataHeight } from './history/cellData';
 import { EMPTY_HISTORY_SCENE, drawHistory, historyAt, type HistoryScene } from './history/drawHistory';
+import { drawStarts, type StartPoint } from './history/drawStarts';
 import type { FrameHost, FrameSpec } from './record/frame';
 
 export interface HoverInfo {
@@ -57,8 +58,18 @@ export interface MapMarks {
   onFinish: () => void;
 }
 
+/** Where the starting peoples begin, and the tool that gives one its place. */
+export interface MapStarts {
+  points: StartPoint[];
+  /** True while a click on the planet gives a people its starting place. */
+  placing: boolean;
+  onPlace: (lon: number, lat: number, cell: number) => void;
+}
+
 export interface MapProps {
   marks: MapMarks;
+  /** Null when the starting places are not on show. */
+  starts?: MapStarts | null;
   packed: PackedStack;
   layerCount: number;
   terrain: Terrain | null;
@@ -450,6 +461,7 @@ export function MapView(props: MapProps) {
         zoom: p.view.zoom,
         style: p.style,
       });
+      if (p.starts && p.starts.points.length) drawStarts(ctx, F, p.starts.points);
     };
     raf = requestAnimationFrame(loop);
     const ro = new ResizeObserver(() => (dirty.current = true));
@@ -555,7 +567,7 @@ export function MapView(props: MapProps) {
         const m = props.marks;
         const pan: Press = { mode: 'pan', x: e.clientX, y: e.clientY, sx: x, sy: y, moved: false, onMark: false };
         press.current = pan;
-        const found = F ? markAt(x, y) : null;
+        const found = F && !props.starts?.placing ? markAt(x, y) : null;
         if (!F || !found) return;
         const tag = `mark-drag-${++dragCount}`;
         if (found.what === 'corner' && m.selected) {
@@ -618,7 +630,7 @@ export function MapView(props: MapProps) {
         const before = cursor.current;
         cursor.current = p ? xyzToLonLat(p) : null;
         if (props.marks.draft && (before || cursor.current)) dirty.current = true;
-        if (tool !== 'select') setCursor(p ? 'crosshair' : '');
+        if (tool !== 'select' || props.starts?.placing) setCursor(p ? 'crosshair' : '');
         else {
           const found = p ? markAt(x, y) : null;
           const place = p && !found ? placeUnder(x, y) : null;
@@ -650,6 +662,16 @@ export function MapView(props: MapProps) {
         // A click, not a drag.
         const m = props.marks;
         const [x, y] = local(e);
+        const starts = props.starts;
+        if (starts?.placing) {
+          // Placing a starting people: the click gives it its place and nothing else.
+          const T = props.terrain, p = unprojectXYZ(F, x, y);
+          if (T && p) {
+            const at = xyzToLonLat(p);
+            starts.onPlace(at[0], at[1], nearestCell(T.mesh, p[0], p[1], p[2], Math.min(hoverCell.current, T.mesh.n - 1)));
+          }
+          return;
+        }
         if (m.tool === 'select') {
           if (!pr.onMark && m.selected) m.onSelect(null);
           const hist = props.history, T = props.terrain;

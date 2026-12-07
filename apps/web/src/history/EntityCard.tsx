@@ -1,5 +1,7 @@
 import type { ReactNode } from 'react';
 import { eventParts, nameOf, titleAt, traitWords, valueAt, type History, type SimEvent, type YearView } from '@fantasim/sim';
+import './history.css';
+import { NameLock } from './NameLock';
 import { useHistory } from './useHistory';
 
 const n = (v: number) => Math.round(v).toLocaleString('en');
@@ -12,14 +14,23 @@ const LANDMARK_WORD: Record<string, string> = {
 };
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 
+/** Several names in one row, each opening its own card, with plain words before and after them. */
+export interface Links {
+  before?: string;
+  names: { text: string; id: string }[];
+  after?: string;
+}
+/** A row of a card: a label and a value. With `to` the whole value links to that thing; with `links` each name in it does. */
+export type Row = [label: string, value: ReactNode, to?: string, links?: Links];
+
 /** The facts of one thing in one year, as rows of a label and a value. A value that names another thing links to it. */
-export function factsOf(history: History | null, view: YearView, id: string): { title: string; kind: string; rows: [string, ReactNode, string?][]; place: { lon: number; lat: number } | null } | null {
+export function factsOf(history: History | null, view: YearView, id: string): { title: string; kind: string; rows: Row[]; place: { lon: number; lat: number } | null } | null {
   const name = (other: string | null): [string, string | undefined] => {
     if (!other) return ['None', undefined];
     const found = view.states.find((s) => s.id === other) ?? view.cultures.find((s) => s.id === other) ?? view.faiths.find((s) => s.id === other) ?? view.settlements.find((s) => s.id === other);
     return [found ? found.name : history ? nameOf(history, other, view.year) : other, other];
   };
-  const link = (label: string, other: string | null): [string, ReactNode, string?] => {
+  const link = (label: string, other: string | null): Row => {
     const [text, to] = name(other);
     return [label, cap(text), to];
   };
@@ -37,7 +48,9 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
     return {
       title: cap(st.name), kind: cap(st.tier), place: capital ? { lon: capital.lon, lat: capital.lat } : null,
       rows: [
-        ['Ruler', st.ruler ? `${st.ruler.title} ${st.ruler.name}, since ${st.ruler.from}` : 'None'],
+        st.ruler
+          ? ['Ruler', `${st.ruler.title} ${st.ruler.name}, since ${st.ruler.from}`, undefined, { before: `${st.ruler.title} `, names: [{ text: st.ruler.name, id: st.ruler.id }], after: `, since ${st.ruler.from}` }]
+          : ['Ruler', 'None'],
         link('Capital', st.capital),
         ['People', `${n(st.pop)} in ${n(st.settlements)} ${st.settlements === 1 ? 'settlement' : 'settlements'}`],
         link('Culture', st.culture), link('Faith', st.faith),
@@ -64,7 +77,7 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
   // Not in this year's world: before its time, or gone.
   const ref = history?.index[id];
   if (!history || !ref) return null;
-  const gone: [string, ReactNode, string?][] = [];
+  const gone: Row[] = [];
   let place: { lon: number; lat: number } | null = null;
   if (ref.kind === 'settlement' || ref.kind === 'state') {
     const rec = ref.kind === 'settlement' ? history.settlements[ref.idx] : history.states[ref.idx];
@@ -80,9 +93,10 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
     const home = valueAt(p.homeT, at);
     const town = home >= 0 ? history.settlements[home] : null;
     const words = traitWords(p.traits, 3);
-    const kin = (label: string, ids: (string | null)[]): [string, ReactNode][] => {
+    const kin = (label: string, ids: (string | null)[]): Row[] => {
       const l = ids.filter((x): x is string => !!x && history.people[history.index[x].idx].born <= y);
-      return l.length ? [[label, l.map((x) => nameOf(history, x, y)).join(', ')]] : [];
+      const names = l.map((x) => ({ text: nameOf(history, x, y), id: x }));
+      return l.length ? [[label, names.map((x) => x.text).join(', '), undefined, { names }]] : [];
     };
     return {
       title: cap(nameOf(history, id, Math.max(y, p.born))),
@@ -100,7 +114,7 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
   } else if (ref.kind === 'family') {
     const f = history.families[ref.idx];
     const living = view.people.filter((p) => p.family === id).length;
-    gone.push(['Began', `Year ${f.founded}`], ['Founder', cap(nameOf(history, f.founder, view.year))], ['Living', `${living} of ${f.members.length} on record`]);
+    gone.push(['Began', `Year ${f.founded}`], ['Founder', cap(nameOf(history, f.founder, view.year)), f.founder], ['Living', `${living} of ${f.members.length} on record`]);
     return { title: cap(nameOf(history, id, view.year)), kind: 'House', rows: gone, place: null };
   } else if (ref.kind === 'discovery') {
     const d = view.discoveries.find((x) => x.id === id);
@@ -150,11 +164,24 @@ export function EntityCard({ onClose }: { onClose: () => void }) {
       </header>
       {facts.rows.length > 0 && (
         <dl>
-          {facts.rows.map(([label, value, to]) => (
+          {facts.rows.map(([label, value, to, links]) => (
             <div key={label}>
               <dt>{label}</dt>
               <dd>
-                {to ? (
+                {links ? (
+                  <>
+                    {links.before}
+                    {links.names.map((x, k) => (
+                      <span key={x.id}>
+                        {k > 0 && ', '}
+                        <button type="button" className="link" onClick={() => H.select(x.id)}>
+                          {x.text}
+                        </button>
+                      </span>
+                    ))}
+                    {links.after}
+                  </>
+                ) : to ? (
                   <button type="button" className="link" onClick={() => H.select(to)}>
                     {value}
                   </button>
@@ -173,6 +200,7 @@ export function EntityCard({ onClose }: { onClose: () => void }) {
           </button>
         </div>
       )}
+      <NameLock id={selected} name={facts.title} className="entity-actions name-lock" />
       <h4>What has happened{events.length ? '' : ' so far'}</h4>
       {!history ? (
         <p className="quiet">Its events are listed once the run has finished.</p>

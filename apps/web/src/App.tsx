@@ -1,18 +1,19 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
+  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld, simulatorChanged, cleanSim, simOf, startsOf, withSim, withStart,
   packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
 } from '@fantasim/core';
 import type { MapStyle, Overlay as RenderOverlay, Projection, View } from '@fantasim/render';
 import { PROJECTIONS, isTilted, nextProjection, northUp, withProjection, zoomView } from '@fantasim/render';
 import { BIOMES, terrainKey as keyOfTerrain, type Terrain } from '@fantasim/terrain';
-import { MapView, type HoverInfo, type MapHistory } from './MapView';
+import { MapView, type HoverInfo, type MapHistory, type MapStarts } from './MapView';
 import { EntityCard } from './history/EntityCard';
 import { HistoryLegend } from './history/HistoryLegend';
 import { TimeBar } from './history/TimeBar';
 import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type HistoryOverlay } from './history/cellData';
 import { Narrative } from './narrative/Narrative';
 import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
+import { startPoints, startRefusal } from './history/starts';
 import type { FrameHost } from './record/frame';
 import { MarkCard } from './marks/MarkCard';
 import { MarksPanel } from './marks/MarksPanel';
@@ -227,15 +228,17 @@ export function App() {
         if (quiet) return replaceWorld(w);
         // The world that was open stays in the undo history, the way it does for New.
         setWorld(w);
-        const changed = generatorChanged(w);
+        const changed = generatorChanged(w), olderSim = simulatorChanged(w);
         say(
           [
             `Opened “${w.name}”.`,
             ...warnings,
             ...(changed ? [`It was made with generator ${w.generator}; this app uses ${GENERATOR_VERSION}, so the planet may look different.`] : []),
+            // The history is never run again by itself: the person is told, and runs it when they choose.
+            ...(olderSim ? ['This world was made with an older history simulator; running history again may tell a different story.'] : []),
             'Undo brings the last world back.',
           ].join(' '),
-          changed,
+          changed || olderSim,
         );
       } catch (err) {
         say(err instanceof WorldFileError ? err.message : 'That file could not be opened.', true);
@@ -321,7 +324,14 @@ export function App() {
   // The history of this planet: run in a worker when asked for, read from here by the whole app.
   const prefsNow = useRef(prefs);
   prefsNow.current = prefs;
+  // A world made with an older simulator says so until its history has been run again here.
+  const [rerun, setRerun] = useState<string | null>(null);
+  const olderSim = simulatorChanged(world) && rerun !== world.created ? (world.simulator ?? null) : null;
+  const createdNow = useRef(world.created);
+  createdNow.current = world.created;
   const H = useHistoryEngine({
+    olderSim,
+    onRun: useCallback(() => setRerun(createdNow.current), []),
     body,
     // The history belongs to the body. A new seed is new land on the same body: the history is then out of date, not gone.
     planet: `${world.created}|${body.id}`,
@@ -404,6 +414,25 @@ export function App() {
   const mapHistory = useMemo<MapHistory | null>(
     () => (H.view ? { view: H.view, cells, places: prefs.places, routes: prefs.routes, selected: H.selected, onOpenEntity: openEntity, onCell: openCell } : null),
     [H.view, cells, prefs.places, prefs.routes, H.selected, openEntity, openCell],
+  );
+  // Where the starting peoples begin, marked on the map while the History section is open or one is being placed.
+  const placeStart = useCallback(
+    (lon: number, lat: number, cell: number) => {
+      const slot = H.placing, T = H.terrain ?? terrain;
+      if (slot === null || !T) return;
+      const sim = cleanSim(simOf(body), body.seed);
+      const refuse = startRefusal(T, cell, startsOf(sim), slot);
+      if (refuse) return say(refuse, true);
+      changeBody(withSim(body, cleanSim(withStart(sim, slot, { lon, lat }), body.seed)));
+      H.setPlacing(null);
+      say(`${startsOf(sim)[slot]?.name || `People ${slot + 1}`} will start here. Run history to see it.`);
+    },
+    [H, terrain, body, changeBody, say],
+  );
+  const showStarts = (H.showStarts && prefs.panel && prefs.side === 'body' && universeNode === null) || H.placing !== null;
+  const mapStarts = useMemo<MapStarts | null>(
+    () => (showStarts ? { points: startPoints(cleanSim(simOf(body), body.seed), H.status === 'ready' ? H.history : null, H.placing), placing: H.placing !== null, onPlace: placeStart } : null),
+    [showStarts, body, H.status, H.history, H.placing, placeStart],
   );
   // What the history says of the cell under the cursor.
   const hoverCell = hover?.cell?.index;
@@ -633,7 +662,9 @@ export function App() {
       {narrative && (
         <div className="narrative-slot" inert={recording}>
           <Narrative
-            history={H.history}
+            history={H.history ?? H.kept}
+            stale={H.status === 'stale' ? H.staleWhy : null}
+            onRun={H.canRun ? H.run : null}
             terrain={H.terrain}
             year={H.year}
             onYear={H.setYear}
@@ -709,6 +740,7 @@ export function App() {
               layerCount={body.stack.length}
               terrain={terrain}
               history={mapHistory}
+              starts={mapStarts}
               view={prefs.view}
               onView={onView}
               style={prefs.mapStyle}

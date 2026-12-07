@@ -1,4 +1,4 @@
-import type { SimSettings } from '@fantasim/core';
+import type { Authored, SimSettings } from '@fantasim/core';
 import type { Fields, History, SimTerrain, YearView } from '@fantasim/sim';
 import type { HistoryWorker, Progress } from './protocol';
 
@@ -82,6 +82,24 @@ export class HistoryClient {
     this.live = true;
     this.asked = this.wanted = null;
     this.worker.postMessage({ type: 'start', job: this.job, terrain, settings });
+  }
+
+  /**
+   * Take up a finished history that was run earlier, for a planet the user has come back to. The worker gets a copy
+   * and answers for it as if it had just run it. Whatever was in hand is dropped.
+   */
+  adopt(terrain: SimTerrain, history: History, key: string) {
+    this.giveUp('Another history was opened.');
+    this.job++;
+    this.key = key;
+    this.live = true;
+    this.asked = this.wanted = null;
+    this.worker.postMessage({ type: 'adopt', job: this.job, terrain, history });
+  }
+
+  /** The locked names changed: the worker's history takes them at once. */
+  renames(authored: Authored[]) {
+    if (this.live) this.worker.postMessage({ type: 'renames', job: this.job, authored });
   }
 
   /** Run the history in hand on to a later year. */
