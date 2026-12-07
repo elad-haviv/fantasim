@@ -10,12 +10,12 @@
 import { NOTABLES_DEFAULT, SIMULATOR_VERSION, autoPeople, hash3, keyed, keyedInt, lonLatToXYZ, type Authored, type PeopleDef, type SimSettings } from '@fantasim/core';
 import { nearestCell } from '@fantasim/terrain';
 import {
-  CLAIM_MAX, KEY_EVERY, L, MAX_SETTLEMENTS, P, U32, context, emit, freshName, hot, keyOf, mark, techAt, where, type Ctx,
+  CLAIM_MAX, KEY_EVERY, L, MAX_SETTLEMENTS, P, U32, context, emit, freshName, freshNamed, gloss, hot, keyOf, mark, techAt, where, type Ctx,
 } from './ctx';
 import { buildLand, cellAngle, cellLonLat } from './fields';
 import { KNOWS, armsOf, feedOf, forgetAll, inherit, inventorDied, learnYear, makeDiscoveries } from './knowledge';
 import {
-  cap, driftSound, faithName, faithSymbol, makeSound, peakName, peopleName, placeName, plagueName, realmName,
+  cap, driftLanguage, faithName, faithSymbol, makeLanguage, peakName, peopleName, placeName, plagueName, realmName,
   schismName, seaName, tierWords, warPoeticName, wildName, wonderName,
 } from './names';
 import {
@@ -25,7 +25,7 @@ import {
 import {
   POP_STEP,
   type Culture, type DeathCause, type Faith, type Family, type First, type History, type Landmark, type LandmarkKind, type PeopleTraits,
-  type Person, type PinStatus, type Settlement, type SimTerrain, type Sound, type State, type Trait, type War,
+  type Language, type Person, type PinStatus, type Settlement, type SimTerrain, type State, type Trait, type War,
 } from './types';
 
 // ---- making things ----
@@ -44,13 +44,18 @@ function addLandmark(x: Ctx, kind: LandmarkKind, cell: number, year: number, nam
 function addCulture(x: Ctx, cell: number, year: number, people: PeopleTraits, parent: Culture | null, given: string): Culture {
   const h = x.h;
   const id = `c:${cell}:${year}`;
-  const sound: Sound = parent ? driftSound(parent.sound, x.seed + '|' + id) : makeSound(x.seed + '|' + id);
-  const name = given || freshName(x, 'c:', (k) => peopleName(sound, k), x.seed + '|' + id);
+  const lang: Language = parent ? driftLanguage(parent.lang, x.seed + '|' + id) : makeLanguage(x.seed + '|' + id);
+  let name = given;
+  if (!name) {
+    const n = freshNamed(x, 'c:', (k) => peopleName(lang, k), x.seed + '|' + id);
+    gloss(x, id, n, id);
+    name = n.name;
+  }
   const [lon, lat] = cellLonLat(x.T, cell);
   const c: Culture = {
     id, idx: h.cultures.length, founded: year, ended: null, names: [{ year, name }], parent: parent ? parent.id : null,
     cell, lon, lat, hue: keyed('hue', id), people: { ...people }, count: 0, pop: 0,
-    key: keyOf(x, id), sound, hearth: -1, lastSplit: year, knows: parent ? parent.knows : 0,
+    key: keyOf(x, id), lang, hearth: -1, lastSplit: year, knows: parent ? parent.knows : 0,
   };
   h.cultures.push(c);
   h.index[id] = { kind: 'culture', idx: c.idx };
@@ -71,7 +76,13 @@ function addSettlement(
   const old = live.ruin[cell] ? h.settlements[live.ruin[cell] - 1] : null;
   let name = given;
   if (!name && old && old.culture === culture && keyed(x.seed, 'keep-name', id) < 0.6) name = old.names[old.names.length - 1].name;
-  if (!name) name = freshName(x, 's:', (k) => placeName(cu.sound, k), x.seed + '|' + id, ['New', 'Upper', 'Lower', 'Far', 'High', 'Old', 'Great', 'Little']);
+  const kept = !!name && !given;
+  if (!name) {
+    const n = freshNamed(x, 's:', (k) => placeName(cu.lang, k), x.seed + '|' + id, ['New', 'Upper', 'Lower', 'Far', 'High', 'Old', 'Great', 'Little']);
+    gloss(x, id, n, cu.id);
+    name = n.name;
+  }
+  if (kept && old && x.h.glosses[old.id]) x.h.glosses[id] = x.h.glosses[old.id];
   const [lon, lat] = cellLonLat(x.T, cell);
   const s: Settlement = {
     id, idx: h.settlements.length, cell, lon, lat, founded: year, ended: null, endCause: null, names: [{ year, name }],
@@ -319,10 +330,14 @@ function foundState(x: Ctx, capital: Settlement, year: number, parent: State | n
   // A realm is named for its first capital (and follows that town through a rename), unless the name is taken.
   const town = capital.names[capital.names.length - 1].name;
   let root: string;
-  if (used['st:' + town]) root = freshName(x, 'st:', (k) => realmName(cu.sound, k), x.seed + '|' + id);
-  else {
+  if (used['st:' + town]) {
+    const n = freshNamed(x, 'st:', (k) => realmName(cu.lang, k), x.seed + '|' + id);
+    gloss(x, id, n, cu.id);
+    root = n.name;
+  } else {
     used['st:' + town] = 1;
     root = L(capital.id);
+    if (h.glosses[capital.id]) h.glosses[id] = h.glosses[capital.id];
   }
   const titles = cu.key % 3;
   const st: State = {
@@ -543,7 +558,9 @@ function addFaith(x: Ctx, s: Settlement, year: number, parent: Faith | null): Fa
   if (h.index[id]) return null;
   const cu = h.cultures[s.culture];
   const symbol = parent && keyed(x.seed, 'keep-symbol', id) < 0.7 ? parent.symbol : faithSymbol(x.seed + '|' + id);
-  const name = freshName(x, 'f:', (k) => (parent && keyed('schism-plain', k) < 0.5 ? schismName(cu.sound, symbol, k) : faithName(cu.sound, symbol, k)), x.seed + '|' + id);
+  const named = freshNamed(x, 'f:', (k) => (parent && keyed('schism-plain', k) < 0.5 ? schismName(cu.lang, symbol, k) : faithName(cu.lang, symbol, k)), x.seed + '|' + id);
+  gloss(x, id, named, cu.id);
+  const name = named.name;
   const fa: Faith = {
     id, idx: h.faiths.length, founded: year, ended: null, names: [{ year, name }], parent: parent ? parent.id : null,
     cell: s.cell, lon: s.lon, lat: s.lat, hue: keyed('hue', id), holySite: null, count: 0, pop: 0,
@@ -2189,7 +2206,7 @@ export function createHistory(T: SimTerrain, settings: SimSettings): History {
     version: SIMULATOR_VERSION, cells: n, settings: own, startYear: own.startYear, year: own.startYear, fields: land.fields,
     settlements: [], states: [], cultures: [], faiths: [], people: [], families: [], discoveries: [], wars: [], landmarks: [], routes: [], events: [], index: {},
     claims: { keys: [], diffs: [] }, stats: { pop: [], settlements: [], states: [], cultures: [], faiths: [], wars: [], people: [] },
-    firsts: {}, pins: [], renames,
+    firsts: {}, pins: [], renames, glosses: {},
     live: {
       occ: new Uint16Array(n), near: new Uint8Array(n), ruin: new Uint16Array(n), claim: new Uint16Array(n), patchCells: [], patchVals: [],
       usedNames: {}, eventIds: {}, routeKeys: {}, seaLinks: [], volcanoes: [], lastPlague: -1e9, activeWars: [], byYear, pinEntity: {}, pinBroken: {}, battlefields: {}, living: [], claims: [],
@@ -2198,7 +2215,7 @@ export function createHistory(T: SimTerrain, settings: SimSettings): History {
   const x = context(h, T);
   makeDiscoveries(h);
   // The land's own landmarks, named in a tongue older than any people.
-  const old = makeSound(own.seed + '|land');
+  const old = makeLanguage(own.seed + '|land');
   const seaIdx: number[] = [];
   land.naturals.forEach((nat, i) => {
     const key = `${own.seed}|${nat.kind}|${nat.cell}`;
@@ -2206,7 +2223,9 @@ export function createHistory(T: SimTerrain, settings: SimSettings): History {
       nat.kind === 'sea' ? seaName(old, key, nat.big)
       : nat.kind === 'peak' || nat.kind === 'volcano' ? peakName(old, key)
       : wildName(old, key, nat.kind as 'desert' | 'forest' | 'river-mouth');
-    const lm = addLandmark(x, nat.kind, nat.cell, own.startYear, freshName(x, 'lm:', () => name, key), true, null);
+    const named = freshNamed(x, 'lm:', () => name, key);
+    const lm = addLandmark(x, nat.kind, nat.cell, own.startYear, named.name, true, null);
+    if (lm) gloss(x, lm.id, named, null);
     seaIdx[i] = lm ? lm.idx + 1 : 0;
     if (lm && nat.kind === 'volcano') h.live.volcanoes.push(lm.idx);
   });
