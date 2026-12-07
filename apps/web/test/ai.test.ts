@@ -149,5 +149,7 @@ describe('tasks, against the fake responder', () => {
     expect(plain.length).toBe(8);
     expect(new Set(plain.map((n) => n.name)).size).toBe(8);
     expect(namesWithoutModel(lang, 'ship', 3, 'x')[0].name.startsWith('the ')).toBe(true);
+    // Peoples get people names ("people of the hill"), not place names.
+    for (const n of namesWithoutModel(lang, 'people', 6, 'x')) expect(n.meaning).toMatch(/people/);
   });
 });
