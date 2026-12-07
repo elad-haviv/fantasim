@@ -1,9 +1,9 @@
 /** The Lore workspace's fixes from the milestone 3 tester round (issues 82 to 106). */
 import { describe, expect, it } from 'vitest';
-import { blankRecord, cleanSim, currentBody, loreOf, newBody, newWorld } from '@fantasim/core';
+import { blankRecord, cleanSim, currentBody, loreKey as loreKeyOf, loreOf, newBody, newWorld, simOf, withBody, withLore, withRecord, withRename, withSim } from '@fantasim/core';
 import { createHistory, nameOf, runTo, viewAt, type History } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
-import { buildLoreIndex } from '../src/lore';
+import { buildLoreIndex, withLockedTitles } from '../src/lore';
 import { parseQuery, relationGroups, search, withEdit } from '../src/lore/model';
 import { factsOf } from '../src/history/EntityCard';
 import { countOf } from '../src/ai/AiPanel';
@@ -101,5 +101,24 @@ describe('emptied records (#103)', () => {
     expect(lore.entries['b1/s:1:0']).toBeUndefined();
     const kept = withEdit(loreOf(world), 'b1/s:1:0', base, { text: '' }, 't2', false)!;
     expect(kept.entries['b1/s:1:0']).toBeTruthy();
+  });
+});
+
+describe('a rename after writing lore (#100)', () => {
+  it('the saved name follows the name you give, and a kept entry is listed and linked by it', () => {
+    const w0 = newWorld();
+    const body = currentBody(w0);
+    const town = h.settlements[3];
+    const key = loreKeyOf(town.id, body.id);
+    let w = withLore(w0, withRecord(loreOf(w0), key, blankRecord(town.id, 'An Mi', 't0', body.id), { title: 'An Mi', text: 'A port.' }, 't1')!);
+    w = withLore(w, withRecord(loreOf(w), 'note:n1', blankRecord('note:n1', 'Ports', 't0'), { text: 'See [[Silverport|Port of Silver]].' }, 't1')!);
+    const renamed = withSim(body, withRename(cleanSim(simOf(body), body.seed), town.id, 'Silverport'));
+    w = withLockedTitles(withBody(w, renamed), renamed);
+    expect(loreOf(w).entries[key].title).toBe('Silverport');
+    // Opened with no history on hand: listed by the new name, and the link reaches it.
+    const ix = buildLoreIndex(w, null, 0);
+    expect(ix.entries.get(town.id)!.title).toBe('Silverport');
+    expect(ix.byTitle('Silverport')?.id).toBe(town.id);
+    expect(ix.backlinks(town.id)).toContain('note:n1');
   });
 });

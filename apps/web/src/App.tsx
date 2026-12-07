@@ -14,6 +14,7 @@ import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type Histor
 import { Narrative } from './narrative/Narrative';
 import { Lore } from './lore/Lore';
 import type { LoreEntry } from './lore/types';
+import { withLockedTitles } from './lore';
 import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
 import { startPoints, startRefusal } from './history/starts';
 import type { FrameHost } from './record/frame';
@@ -340,7 +341,8 @@ export function App() {
   // While a slider of the same planet is dragged, its last cells stay on screen (marked as being worked out).
   // The cells of another planet never do: its rivers and biomes would be drawn over the wrong land.
   const terrain = built && (built.key === terrainKey || built.of === planet) ? built.terrain : null;
-  const changeBody = useCallback((b: Body, tag?: string, held?: boolean) => setWorld(withBody(world, b), tag, held), [world, setWorld]);
+  // A name you give is also the saved name of what you wrote on it (#100).
+  const changeBody = useCallback((b: Body, tag?: string, held?: boolean) => setWorld(withLockedTitles(withBody(world, b), b), tag, held), [world, setWorld]);
 
   // The history of this planet: run in a worker when asked for, read from here by the whole app.
   const prefsNow = useRef(prefs);

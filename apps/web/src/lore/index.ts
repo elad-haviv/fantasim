@@ -9,8 +9,8 @@
  * once per history and kept, and only titles, fields and places are read again for the year.
  */
 import {
-  annotationCentre, annotationName, annotationsOf, currentBody, listBodies, loreKey, loreOf, isBodyScoped,
-  type Lore, type LoreRecord, type WorldFile,
+  annotationCentre, annotationName, annotationsOf, currentBody, listBodies, loreKey, loreOf, isBodyScoped, renameOf, simOf, withLore,
+  type Body, type Lore, type LoreRecord, type WorldFile,
 } from '@fantasim/core';
 import {
   eventText, nameOf, popAt, roleAt, titleAt, valueAt, STATE_TIERS,
@@ -499,8 +499,9 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
         e = entry(r.id, 'note', r.title || 'Untitled note', [], DEFAULT_FOLDER.note, {}, '');
         if (r.noteKind) e.fields.Kind = r.noteKind;
       } else {
-        // A thing of a history that is not on hand: still listed, by the name it had.
-        e = entry(r.id, kindOfId(r.id), r.title || r.id, [], [MISSING_FOLDER], {}, history ? 'This is not in the history on hand.' : 'Run history to see what the simulation knows of it.');
+        // A thing of a history that is not on hand: still listed, by the name it had (or the name you gave it).
+        const own = renameOf(simOf(body), r.id)?.name;
+        e = entry(r.id, kindOfId(r.id), own ? cap(own) : r.title || r.id, [], [MISSING_FOLDER], {}, history ? 'This is not in the history on hand.' : 'Run history to see what the simulation knows of it.');
         e.missing = true;
       }
       entries.set(r.id, e);
@@ -621,6 +622,26 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
     e.authored = !!(r.text.trim() || r.tags.length || Object.keys(r.fields).length || r.folder || r.images.length || r.id.startsWith('note:'));
     if (r.title && e.kind === 'note') e.title = r.title;
   }
+}
+
+/**
+ * The world with the saved name of each entry you wrote on brought up to date with the names you gave on a body,
+ * so that what is kept is listed under its new name when its thing is not on hand. Unchanged when nothing differs.
+ */
+export function withLockedTitles(world: WorldFile, body: Body): WorldFile {
+  const lore = loreOf(world);
+  if (!body.sim || !Object.keys(lore.entries).length) return world;
+  let entries: Lore['entries'] | null = null;
+  for (const a of body.sim.authored) {
+    if (a.kind !== 'rename') continue;
+    const key = loreKey(a.target, body.id);
+    const r = lore.entries[key];
+    const title = cap(a.name);
+    if (!r || r.title === title) continue;
+    entries ??= { ...lore.entries };
+    entries[key] = { ...r, title };
+  }
+  return entries ? withLore(world, { ...lore, entries }) : world;
 }
 
 /** A record for an entry, as the world file keeps it: the one there, or a blank one to start from. */
