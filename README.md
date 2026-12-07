@@ -174,10 +174,14 @@ the culture it became.
 **In the app.** The History section of the Planet panel lists the starting peoples: name each one, add or remove
 them, and use Place on map to click where one starts (the sea, and a spot beside another people, are refused; a small
 flag marks each start). Advanced mode adds each people's growth, climate and seafaring, the caps on people tracked
-by name, and a Pins and locks list with Remove, with a line for each pin the last run could not keep. Rename and Lock
-name are on the card and the Narrative entry of a settlement, a state or a person, and take effect without a rerun.
+by name, and a Pins and locks list with Remove, with a line for each pin the last run could not keep. There you add a
+settlement pin (a name and a year, then Place on map), protect a state until a year, or write a chronicle note for a
+year; each takes effect on the next run. Rename and Lock name are on the map card, the Narrative entry and the Lore
+entry of anything the history names (settlements, states, people, peoples, faiths, houses, discoveries, wars and
+landmarks), and take effect without a rerun. A person's locked name still takes the epithet they earn, from the year
+after.
 A world saved by an older simulator says so when opened and in the History section, and is never run again by
-itself. The finished histories of the last four planets visited are kept in memory, so switching planets in the
+itself; the autosave keeps its simulator version until its history is run again, so the notice survives a reload. The finished histories of the last four planets visited are kept in memory, so switching planets in the
 Universe browser and back does not lose one.
 
 **Output.** A `History` is plain data: the event log (year, kind, the ids involved, place, a sentence, an importance
@@ -285,5 +289,5 @@ has (`schedule.ts`, `camera.ts`), waits for that year's view from the history wo
 frame at the chosen size with its own renderer and ink code (`FrameHost` in `MapView.tsx`), so the frames are the same
 on a slow machine as on a fast one. While a clip is made the live map's canvas is lent to the recording and the app is
 locked; nothing of the app's state (year, camera, playing) is changed. Video goes through WebCodecs and a muxer
-(`webm-muxer`, `mp4-muxer`), or through the browser's own recorder where WebCodecs is missing (timing then is close,
-not exact); GIFs are made in a worker with `gifenc`. All three are loaded only when the panel is opened.
+(`webm-muxer`, `mp4-muxer`), or through the browser's own recorder where WebCodecs is missing (it films a canvas at
+the clip's frame rate and holds each frame for one frame's length, so the timing is close, not exact); GIFs are made in a worker with `gifenc`. All three are loaded only when the panel is opened.
