@@ -6,6 +6,7 @@
 
 import { ANNOTATION_LIMITS, cleanAnnotations, type AnnotationCuts, type Annotations } from './annotations';
 import { SIMULATOR_VERSION, cleanSim, type SimSettings } from './simulation';
+import { cleanLore, loreWarnings, type Lore, type LoreCuts } from './lore';
 
 /** 0.1.0 was milestone 1a (file format 0); 0.2.0 is milestone 1b (file format 1). Kept in step with the package versions. */
 export const APP_VERSION = '0.2.0';
@@ -430,6 +431,11 @@ export interface WorldFile {
   /** Mythic planes. They sit at world level, outside any star system. */
   planes: Body[];
   portals: Portal[];
+  /**
+   * The encyclopaedia: what you wrote (articles, tags, fields, folders, pictures, notes). Left out means nothing
+   * yet; read it with `loreOf`. Files from before the encyclopaedia have none and open as they did.
+   */
+  lore?: Lore;
 }
 
 export const LAYER_DEFAULTS: Layer = {
@@ -815,6 +821,9 @@ export function readWorld(text: string): ReadWorld {
   for (const p of found.manyPictures) {
     warnings.push(`${all.length === 1 ? 'It' : `“${p.name}”`} uses ${p.pictures} different pictures; a body can show ${MAX_IMAGES}, so the layers with the others show none until some are removed.`);
   }
+  const loreCuts: LoreCuts = { over: [], unreadable: 0, badImages: 0 };
+  const lore = r.lore !== undefined ? cleanLore(r.lore, loreCuts, (id) => ids.now(id) as string) : undefined;
+  warnings.push(...loreWarnings(loreCuts));
   const world: WorldFile = {
     format: 'fantasim',
     formatVersion: FORMAT_VERSION,
@@ -829,6 +838,7 @@ export function readWorld(text: string): ReadWorld {
     planes,
     portals,
   };
+  if (lore) world.lore = lore;
   return { world, warnings };
 }
 
