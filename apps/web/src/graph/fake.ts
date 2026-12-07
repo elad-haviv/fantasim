@@ -81,6 +81,8 @@ export function fakeIndex(h: History, year: number, notes = true): LoreIndex {
   for (const f of h.families) {
     add(f.id, 'family', f.founded, f.ended, { tags: ['house'], summary: `${name(f.id)} was founded by ${name(f.founder)} in ${f.founded}.` });
     rel(f.id, f.founder, 'founder', f.founded);
+    const founder = h.people[h.index[f.founder].idx];
+    rel(f.id, founder.culture, 'culture', f.founded, f.ended);
     if (f.parent) rel(f.id, f.parent, 'parent', f.founded);
   }
   for (const p of h.people) {

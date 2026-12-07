@@ -128,12 +128,15 @@ export class ForceLayout {
     // A weak pull to the middle keeps islands from drifting away.
     const g = 0.012 * alpha;
     for (let i = 0; i < n; i++) {
-      vx[i] -= x[i] * g; vy[i] -= y[i] * g;
+      // Loose nodes with no links at all are pulled in harder, so they ring the graph instead of scattering.
+      const gi = this.degree[i] ? g : g * 4;
+      vx[i] -= x[i] * gi; vy[i] -= y[i] * gi;
       if (this.fixed[i]) { vx[i] = vy[i] = 0; continue; }
       vx[i] *= 0.6; vy[i] *= 0.6;
       x[i] += vx[i]; y[i] += vy[i];
     }
-    this.alpha += (0 - this.alpha) * 0.0228;
+    // Big graphs cool faster: they need fewer, dearer steps to look settled.
+    this.alpha += (0 - this.alpha) * (n > 2500 ? 0.04 : 0.0228);
   }
 
   private quad(x0: number, y0: number, size: number): Quad {

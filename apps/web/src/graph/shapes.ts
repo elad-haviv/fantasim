@@ -38,3 +38,45 @@ export function shapePath(s: Shape): Path2D {
   if (!p) cache.set(s, (p = new Path2D(SHAPE_PATH[s])));
   return p;
 }
+
+/** Unit outlines as point lists (circles as null), for adding many nodes to one canvas path. */
+const POINTS: Record<Shape, [number, number][][] | null> = (() => {
+  const parse = (d: string): [number, number][][] => {
+    if (d.includes('A')) return [];
+    return d.split('M').filter(Boolean).map((sub) => {
+      const pts: [number, number][] = [];
+      let cx = 0, cy = 0;
+      for (const m of sub.replace(/Z/g, '').matchAll(/([HVL]?)(-?[\d.]+)(?:,(-?[\d.]+))?/g)) {
+        if (m[1] === 'H') cx = +m[2];
+        else if (m[1] === 'V') cy = +m[2];
+        else { cx = +m[2]; cy = +m[3]; }
+        pts.push([cx, cy]);
+      }
+      return pts;
+    });
+  };
+  const out = {} as Record<Shape, [number, number][][] | null>;
+  for (const s of Object.keys(SHAPE_PATH) as Shape[]) out[s] = SHAPE_PATH[s].includes('A') ? null : parse(SHAPE_PATH[s]);
+  // The pin: a point below a round head, sampled.
+  const pin: [number, number][] = [[0, 1.25]];
+  for (let i = 0; i <= 12; i++) { const a = Math.PI * (0.82 + (1.36 * i) / 12); pin.push([Math.cos(a) * 0.85, -0.45 + Math.sin(a) * 0.85]); }
+  out.pin = [pin];
+  out.planet = null;
+  return out;
+})();
+
+/** Add a node's outline at (x, y) with radius r to the current path. */
+export function traceShape(ctx: CanvasRenderingContext2D, s: Shape, x: number, y: number, r: number): void {
+  if (s === 'circle' || s === 'ring' || s === 'planet') {
+    const rr = s === 'planet' ? r * 0.8 : r;
+    ctx.moveTo(x + rr, y);
+    ctx.arc(x, y, rr, 0, Math.PI * 2);
+    if (s === 'ring') { ctx.moveTo(x + r * 0.48, y); ctx.arc(x, y, r * 0.48, 0, Math.PI * 2); }
+    if (s === 'planet') ctx.rect(x - r * 1.3, y - r * 0.12, r * 2.6, r * 0.24);
+    return;
+  }
+  for (const poly of POINTS[s] ?? []) {
+    poly.forEach(([px, py], i) => (i ? ctx.lineTo(x + px * r, y + py * r) : ctx.moveTo(x + px * r, y + py * r)));
+    ctx.closePath();
+  }
+}

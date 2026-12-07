@@ -25,6 +25,7 @@
 .wg-showall { margin-top: 8px; width: 100%; }
 .wg-key { margin-top: 12px; font-size: 13px; color: var(--grey); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
 .wg-line { display: inline-block; width: 22px; height: 0; border-top: 2px solid rgba(150, 128, 92, 0.7); }
-.wg-dash { border-top: 2px dashed #1f5fa8; margin-left: 6px; }
+.wg-key > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-right: 8px; }
+.wg-dash { border-top: 2px dashed #1f5fa8; }
 .wg-compact .wg-body { grid-template-columns: minmax(0, 1fr) 170px; }
 .wg-compact .wg-search { flex-basis: 180px; }

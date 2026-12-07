@@ -23,9 +23,9 @@
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import type { LoreIndex } from '../lore/types';
-import { ForceLayout } from './layout';
-import { COLOUR_BY, KIND_SHAPE, OTHER, buildModel, searchEntries, type ColourBy, type Group } from './model';
-import { EVEN_ODD, SHAPE_PATH, shapePath } from './shapes';
+import { LayoutClient } from './layoutClient';
+import { COLOUR_BY, KIND_SHAPE, OTHER, buildModel, searchEntries, type ColourBy, type Group, type Shape } from './model';
+import { EVEN_ODD, SHAPE_PATH, traceShape } from './shapes';
 import './graph.css';
 
 export interface WorldGraphProps {
@@ -53,8 +53,17 @@ export function WorldGraph(props: WorldGraphProps) {
   const model = useMemo(() => buildModel(index, colourBy, { focus, depth }), [index, colourBy, focus, depth]);
   const wrap = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
-  const layout = useRef<ForceLayout>(null as unknown as ForceLayout);
-  if (!layout.current) layout.current = new ForceLayout();
+  const layout = useRef<LayoutClient>(null as unknown as LayoutClient);
+  if (!layout.current) layout.current = new LayoutClient();
+  useEffect(() => {
+    if (!layout.current) layout.current = new LayoutClient();
+    const L = layout.current;
+    L.onUpdate = () => { dirty.current = true; };
+    return () => {
+      L.dispose();
+      layout.current = null as unknown as LayoutClient;
+    };
+  }, []);
   const view = useRef<View>({ k: 1, tx: 0, ty: 0 });
   const size = useRef({ w: 300, h: 200, dpr: 1 });
   const touched = useRef(false); // the user has panned or zoomed: stop fitting automatically
@@ -92,8 +101,9 @@ export function WorldGraph(props: WorldGraphProps) {
 
   // Feed the layout when the graph changes.
   useEffect(() => {
-    layout.current.setGraph(model.nodes.map((n) => n.id), model.edges.map((e) => ({ a: e.a, b: e.b })), 0.12);
-    if (focus) layout.current.linkDistance = 60;
+    if (!layout.current) layout.current = new LayoutClient();
+    layout.current.onUpdate = () => { dirty.current = true; };
+    layout.current.setGraph(model.nodes.map((n) => n.id), model.edges.map((e) => ({ a: e.a, b: e.b })), 0.12, focus ? 60 : 34);
     hover.current = -1;
     dirty.current = true;
   }, [model, focus]);
@@ -133,7 +143,8 @@ export function WorldGraph(props: WorldGraphProps) {
       const r = el.getBoundingClientRect();
       const dpr = window.devicePixelRatio || 1;
       size.current = { w: r.width, h: r.height, dpr };
-      const c = canvas.current!;
+      const c = canvas.current;
+      if (!c) return;
       c.width = Math.round(r.width * dpr);
       c.height = Math.round(r.height * dpr);
       if (!touched.current) fit();
@@ -151,12 +162,11 @@ export function WorldGraph(props: WorldGraphProps) {
     let frames = 0;
     const frame = () => {
       const L = layout.current;
-      if (!L.settled) {
-        L.run(9);
-        dirty.current = true;
+      if (L) L.step(8);
+      if (L && !L.settled) {
         frames++;
         // Keep the picture framed while the first layout unfolds.
-        if (!touched.current && frames % 6 === 0) fit();
+        if (!touched.current && frames % 6 === 0) { fit(); dirty.current = true; }
       }
       if (anim.current) {
         const a = anim.current;
@@ -170,7 +180,7 @@ export function WorldGraph(props: WorldGraphProps) {
         dirty.current = false;
         drawRef.current();
       }
-      const s = !L.settled;
+      const s = !!L && !L.settled;
       if (s !== wasSettling) { wasSettling = s; setSettling(s); }
       raf = requestAnimationFrame(frame);
     };
@@ -210,7 +220,7 @@ export function WorldGraph(props: WorldGraphProps) {
         ctx.beginPath();
         let any = false;
         for (const e of edges) {
-          if (e.kind !== kind || !vis[e.a] || !vis[e.b]) continue;
+          if (e.kind !== kind || !vis[e.a] || !vis[e.b] || Number.isNaN(L.x[e.a] + L.x[e.b])) continue;
           const on = lit.has(e.a) && lit.has(e.b) && (e.a === anchor || e.b === anchor);
           if ((pass === 1) !== on) continue;
           ctx.moveTo(sx(e.a), sy(e.a));
@@ -229,39 +239,36 @@ export function WorldGraph(props: WorldGraphProps) {
     ctx.setLineDash([]);
     ctx.globalAlpha = 1;
 
-    // Nodes.
-    ctx.lineWidth = 1.2;
-    ctx.strokeStyle = PAPER;
+    // Nodes, batched by colour and shape: one path each, dimmed ones first.
     for (let pass = 0; pass < 2; pass++) {
+      const batches = new Map<string, number[]>();
       for (let i = 0; i < nodes.length; i++) {
-        if (!vis[i]) continue;
-        const on = lit.has(i);
-        if ((pass === 1) !== on) continue;
-        const x = sx(i), y = sy(i);
-        const r = radius(i);
+        if (!vis[i] || Number.isNaN(L.x[i]) || (pass === 1) !== lit.has(i)) continue;
+        const x = sx(i), y = sy(i), r = radius(i);
         if (x < -r || y < -r || x > w + r || y > h + r) continue;
-        ctx.globalAlpha = dim && !on ? 0.22 : 1;
-        ctx.fillStyle = colourOf.get(group[i]) ?? OTHER;
-        const shape = KIND_SHAPE[nodes[i].kind] ?? 'circle';
-        ctx.save();
-        ctx.translate(x, y);
-        ctx.scale(r, r);
-        ctx.lineWidth = 1.2 / r;
-        ctx.fill(shapePath(shape), EVEN_ODD[shape] ? 'evenodd' : 'nonzero');
-        ctx.stroke(shapePath(shape));
-        ctx.restore();
-        if (i === sel) {
-          ctx.beginPath();
-          ctx.arc(x, y, r + 4, 0, Math.PI * 2);
-          ctx.strokeStyle = '#1f5fa8';
-          ctx.lineWidth = 2.5;
-          ctx.stroke();
-          ctx.strokeStyle = PAPER;
-          ctx.lineWidth = 1.2;
-        }
+        const key = (colourOf.get(group[i]) ?? OTHER) + '|' + (KIND_SHAPE[nodes[i].kind] ?? 'circle');
+        (batches.get(key) ?? batches.set(key, []).get(key)!).push(i);
+      }
+      ctx.globalAlpha = pass === 0 && dim ? 0.22 : 1;
+      ctx.strokeStyle = PAPER;
+      ctx.lineWidth = 1.2;
+      for (const [key, list] of batches) {
+        const [colour, shape] = key.split('|') as [string, Shape];
+        ctx.beginPath();
+        for (const i of list) traceShape(ctx, shape, sx(i), sy(i), radius(i));
+        ctx.fillStyle = colour;
+        ctx.fill(EVEN_ODD[shape] ? 'evenodd' : 'nonzero');
+        if (list.length < 3000) ctx.stroke();
       }
     }
     ctx.globalAlpha = 1;
+    if (sel >= 0 && vis[sel] && !Number.isNaN(L.x[sel])) {
+      ctx.beginPath();
+      ctx.arc(sx(sel), sy(sel), radius(sel) + 4, 0, Math.PI * 2);
+      ctx.strokeStyle = '#1f5fa8';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
 
     // Labels: lit nodes first, then the biggest, with no two overlapping.
     const order: number[] = [];
@@ -277,6 +284,7 @@ export function WorldGraph(props: WorldGraphProps) {
     ctx.lineJoin = 'round';
     const label = (i: number, strong: boolean) => {
       const x = sx(i), y = sy(i), r = radius(i);
+      if (Number.isNaN(x)) return false;
       if (x < -50 || y < -20 || x > w + 50 || y > h + 20) return false;
       ctx.font = strong ? BIG_LABEL_FONT : LABEL_FONT;
       const text = nodes[i].title.length > 34 ? nodes[i].title.slice(0, 32) + '…' : nodes[i].title;
@@ -321,7 +329,6 @@ export function WorldGraph(props: WorldGraphProps) {
     (ev.target as Element).setPointerCapture(ev.pointerId);
     const i = pick(ev);
     drag.current = { node: i, sx: ev.clientX, sy: ev.clientY, moved: false, tx: view.current.tx, ty: view.current.ty };
-    if (i >= 0) layout.current.fixed[i] = 1;
   };
   const onPointerMove = (ev: React.PointerEvent) => {
     const d = drag.current;
@@ -331,9 +338,7 @@ export function WorldGraph(props: WorldGraphProps) {
       d.moved = true;
       if (d.node >= 0) {
         const p = toWorld(ev);
-        const L = layout.current;
-        L.x[d.node] = p.x; L.y[d.node] = p.y;
-        L.alpha = Math.max(L.alpha, 0.08);
+        layout.current.drag(d.node, p.x, p.y);
       } else {
         touched.current = true;
         view.current = { ...view.current, tx: d.tx + dx, ty: d.ty + dy };
@@ -352,7 +357,7 @@ export function WorldGraph(props: WorldGraphProps) {
     const d = drag.current;
     drag.current = null;
     if (!d) return;
-    if (d.node >= 0) layout.current.fixed[d.node] = 0;
+    if (d.node >= 0 && d.moved) layout.current.release(d.node);
     if (d.moved) return;
     if (d.node < 0) { onSelect(null); return; }
     const id = model.nodes[d.node].id;
@@ -475,7 +480,7 @@ export function WorldGraph(props: WorldGraphProps) {
             ))}
           </ul>
           {hidden.size > 0 && <button type="button" className="wg-showall" onClick={() => setHidden(new Set())}>Show all</button>}
-          <p className="wg-key"><span className="wg-line" /> relation <span className="wg-line wg-dash" /> link in text</p>
+          <p className="wg-key"><span><span className="wg-line" /> relation</span><span><span className="wg-line wg-dash" /> link in text</span></p>
         </aside>
       </div>
     </div>

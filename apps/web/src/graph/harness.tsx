@@ -2,7 +2,8 @@
  * A stand-alone page for the world graph: it builds a planet and a history on the main thread,
  * makes a stand-in lore index from it (see `fake.ts`) and shows the whole-world graph with a
  * year slider, and the local graph of the selected entry beside it.
- * Open `/graph-harness.html`. In the address: `years` (default 600), `cells` (12000), `peoples` (4), `seed`, `year`.
+ * Open `/graph-harness.html`. In the address: `years` (default 600), `cells` (12000), `peoples` (4), `seed`, `year`,
+ * `colour` (kind, folder, tag, culture, state), and `all=1` to show every entry of every year at once (a stress test).
  */
 import { StrictMode, useEffect, useMemo, useState } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -32,7 +33,17 @@ function Harness() {
     const settings = cleanSim({ ...defaultSim(bodySeed), peoples: int('peoples', 4), runTo: years, ...(q.has('seed') ? { seed: int('seed', 1) } : {}) }, bodySeed);
     setHistory(runTo(createHistory(terrain, settings), terrain, years));
   }, []);
-  const index = useMemo(() => (history ? fakeIndex(history, year) : null), [history, year]);
+  const index = useMemo(() => {
+    if (!history) return null;
+    const ix = fakeIndex(history, year);
+    if (q.get('all') !== '1') return ix;
+    // Stress: every entry and link that ever existed, all shown at once.
+    return {
+      ...ix,
+      entries: new Map([...ix.entries].map(([id, e]) => [id, { ...e, from: null, to: null }])),
+      links: ix.links.map((l) => ({ ...l, since: null, until: null })),
+    };
+  }, [history, year]);
   useEffect(() => {
     Object.assign(window, { __index: index, __setYear: setYear, __select: setSelected, __colour: setColourBy, __opened: opened });
   });
