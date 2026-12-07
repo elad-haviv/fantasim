@@ -2219,11 +2219,12 @@ export function createHistory(T: SimTerrain, settings: SimSettings): History {
   const seaIdx: number[] = [];
   land.naturals.forEach((nat, i) => {
     const key = `${own.seed}|${nat.kind}|${nat.cell}`;
-    const name =
-      nat.kind === 'sea' ? seaName(old, key, nat.big)
-      : nat.kind === 'peak' || nat.kind === 'volcano' ? peakName(old, key)
-      : wildName(old, key, nat.kind as 'desert' | 'forest' | 'river-mouth');
-    const named = freshNamed(x, 'lm:', () => name, key);
+    // Each try takes a new key, so two seas that drew the same name get different ones rather than a number.
+    const make = (k: string) =>
+      nat.kind === 'sea' ? seaName(old, k, nat.big)
+      : nat.kind === 'peak' || nat.kind === 'volcano' ? peakName(old, k)
+      : wildName(old, k, nat.kind as 'desert' | 'forest' | 'river-mouth');
+    const named = freshNamed(x, 'lm:', make, key);
     const lm = addLandmark(x, nat.kind, nat.cell, own.startYear, named.name, true, null);
     if (lm) gloss(x, lm.id, named, null);
     seaIdx[i] = lm ? lm.idx + 1 : 0;

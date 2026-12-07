@@ -75,6 +75,14 @@ describe('names over a long history', () => {
     return runTo(createHistory(terrain, s), terrain, 500);
   });
 
+  it('never number a landmark or put an English word like "the" inside a made name', () => {
+    for (const h of runs) {
+      for (const l of h.landmarks) expect(nameOf(h, l.id)).not.toMatch(/ \d+$/);
+      const made = [...h.settlements, ...h.cultures, ...h.families].map((e) => nameOf(h, e.id));
+      for (const n of made) expect(n.split(' ').slice(1).map((w) => w.toLowerCase())).not.toContain('the');
+    }
+  });
+
   it('are never empty, never absurdly long, and read as words', () => {
     for (const h of runs) {
       const all = [...h.settlements, ...h.cultures, ...h.families, ...h.people].map((e) => nameOf(h, e.id));
