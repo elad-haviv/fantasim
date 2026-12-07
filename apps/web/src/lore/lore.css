@@ -195,3 +195,5 @@
 .lore .seg button[aria-pressed='true'], .lore .seg button[aria-pressed='true']:hover:not(:disabled) { background: var(--ink); color: #fff8ea; font-weight: 600; }
 .lore-local-graph > :last-child { flex: 1; min-height: 0; }
 .lore-hint { color: var(--muted, #555d6a); font-size: 16px; margin: 12px 0; }
+.lore-tongue { margin-top: 20px; clear: both; }
+.lore-tongue > p { font-size: 16px; line-height: 1.5; margin: 0 0 8px; }
