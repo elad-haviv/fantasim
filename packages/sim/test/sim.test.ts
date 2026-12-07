@@ -621,13 +621,13 @@ describe('names', () => {
   it('are the same for the same key and differ between cultures', () => {
     const a = makeSound('11|c:100:0'), b = makeSound('11|c:900:0');
     expect(makeSound('11|c:100:0')).toEqual(a);
-    expect(placeName(a, 'x')).toBe(placeName(a, 'x'));
-    expect(personName(a, 'x')).toBe(personName(a, 'x'));
-    const namesA = Array.from({ length: 40 }, (_, i) => placeName(a, 'k' + i));
-    const namesB = Array.from({ length: 40 }, (_, i) => placeName(b, 'k' + i));
+    expect(placeName(a, 'x')).toEqual(placeName(a, 'x'));
+    expect(personName(a, 'x')).toEqual(personName(a, 'x'));
+    const namesA = Array.from({ length: 40 }, (_, i) => placeName(a, 'k' + i).name);
+    const namesB = Array.from({ length: 40 }, (_, i) => placeName(b, 'k' + i).name);
     expect(new Set(namesA).size).toBeGreaterThan(20);
     expect(namesA.filter((n) => namesB.includes(n)).length).toBeLessThan(4);
-    for (const n of [...namesA, ...namesB]) expect(n).toMatch(/^\p{Lu}\p{Ll}+$/u);
+    for (const n of [...namesA, ...namesB]) expect(n).toMatch(/^\p{Lu}\p{Ll}+(?: \p{Lu}\p{Ll}+)?$/u);
   });
 
   it('are stable across runs and unique among living settlements', () => {

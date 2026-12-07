@@ -4,7 +4,7 @@
  */
 import { hash3, hashString, keyedInt } from '@fantasim/core';
 import { cellLonLat } from './fields';
-import type { EventKind, First, History, SimEvent, SimTerrain, Timeline } from './types';
+import type { EventKind, First, History, Named, SimEvent, SimTerrain, Timeline } from './types';
 
 // ---- small helpers ----
 
@@ -165,26 +165,35 @@ export function where(x: Ctx, cell: number): string {
 
 /** A name nobody else of that kind carries, trying a few keys before giving up and numbering it. */
 export function freshName(x: Ctx, space: string, make: (key: string) => string, key: string, prefixes?: string[]): string {
+  return freshNamed(x, space, (k) => ({ name: make(k), word: '', meaning: '', parts: [] }), key, prefixes).name;
+}
+
+/** As `freshName`, for a name that carries a meaning; the meaning is kept when a prefix or number is added. */
+export function freshNamed(x: Ctx, space: string, make: (key: string) => Named, key: string, prefixes?: string[]): Named {
   const used = x.h.live.usedNames;
   for (let i = 0; i < 12; i++) {
-    const name = make(i ? `${key}~${i}` : key);
-    if (name.length > 2 && !used[space + name]) {
-      used[space + name] = 1;
-      return name;
+    const n = make(i ? `${key}~${i}` : key);
+    if (n.name.length > 2 && !used[space + n.name]) {
+      used[space + n.name] = 1;
+      return n;
     }
   }
-  const name = make(key);
+  const n = make(key);
   if (prefixes) {
     const start = keyedInt(prefixes.length, 'name-prefix', key);
     for (let i = 0; i < prefixes.length; i++) {
-      const longer = `${prefixes[(start + i) % prefixes.length]} ${name}`;
+      const longer = `${prefixes[(start + i) % prefixes.length]} ${n.name}`;
       if (!used[space + longer]) {
         used[space + longer] = 1;
-        return longer;
+        return { ...n, name: longer };
       }
     }
   }
-  const n = (used[space + name] = (used[space + name] ?? 1) + 1);
-  return `${name} ${n}`;
+  const k = (used[space + n.name] = (used[space + n.name] ?? 1) + 1);
+  return { ...n, name: `${n.name} ${k}` };
 }
 
+/** Remember what an entity's generated name means. */
+export function gloss(x: Ctx, id: string, n: Named, culture: string | null): void {
+  if (n.meaning) x.h.glosses[id] = { word: n.word, meaning: n.meaning, parts: n.parts, culture };
+}
