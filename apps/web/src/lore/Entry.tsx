@@ -8,7 +8,7 @@ import { dynastyTree, kinAround, rulersOf, type KinCard, type TreeNode } from '.
 import { Markdown, type LinkTarget } from './Markdown';
 import { KIND_WORD, begunBy } from './index';
 import { relationGroups, suggest, yearsText } from './model';
-import type { LoreEntry, LoreIndex } from './types';
+import type { ChronicleLine, LoreEntry, LoreIndex } from './types';
 import { completeLink, fold, openLinkAt } from './wikilinks';
 
 type Patch = Partial<Omit<LoreRecord, 'id' | 'body' | 'created'>>;
@@ -373,33 +373,22 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
 
 // ---- the chronicle ----
 
-/** A line of the chronicle with the names in it as links. */
-function Linked({ text, refs, history, year, onSelect }: { text: string; refs: string[]; history: History | null; year: number; onSelect: (id: string) => void }) {
-  if (!history || !refs.length) return <>{text}</>;
-  const names = refs.map((id) => ({ id, name: nameOf(history, id, year) })).filter((x) => x.name.length > 1).sort((a, b) => b.name.length - a.name.length);
-  const out: ReactNode[] = [];
-  let rest = text, k = 0;
-  while (rest) {
-    let best: { at: number; id: string; len: number } | null = null;
-    const low = rest.toLowerCase();
-    for (const n of names) {
-      const at = low.indexOf(n.name.toLowerCase());
-      if (at >= 0 && (!best || at < best.at)) best = { at, id: n.id, len: n.name.length };
-    }
-    if (!best) {
-      out.push(rest);
-      break;
-    }
-    if (best.at > 0) out.push(rest.slice(0, best.at));
-    const id = best.id;
-    out.push(
-      <button key={k++} type="button" className="link" onClick={() => onSelect(id)}>
-        {rest.slice(best.at, best.at + best.len)}
-      </button>,
-    );
-    rest = rest.slice(best.at + best.len);
-  }
-  return <>{out}</>;
+/** A line of the chronicle with the names in it as links: exactly the names the event recorded, never a name inside another word. */
+function Linked({ line, here, onSelect }: { line: ChronicleLine; here: string; onSelect: (id: string) => void }) {
+  if (!line.parts) return <>{line.text}</>;
+  return (
+    <>
+      {line.parts.map((p, i) =>
+        p.id && p.id !== here ? (
+          <button key={i} type="button" className="link" onClick={() => onSelect(p.id!)}>
+            {p.text}
+          </button>
+        ) : (
+          <span key={i}>{p.text}</span>
+        ),
+      )}
+    </>
+  );
 }
 
 function ChronicleTab({ e, index, history, later, onSelect, onYear }: { e: LoreEntry; index: LoreIndex; history: History | null; later: boolean; onSelect: (id: string) => void; onYear: (y: number) => void }) {
@@ -424,7 +413,7 @@ function ChronicleTab({ e, index, history, later, onSelect, onYear }: { e: LoreE
             {l.year}
           </button>
           <span>
-            <Linked text={l.text} refs={l.refs} history={history} year={l.year} onSelect={onSelect} />
+            <Linked line={l} here={e.id} onSelect={onSelect} />
           </span>
         </li>
       ))}

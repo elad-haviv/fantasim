@@ -82,6 +82,8 @@ export interface ChronicleLine {
   text: string;
   /** Ids of the entries named in the line. */
   refs: string[];
+  /** The line in pieces: plain text, and the names as the event recorded them, each with the id it stands for. */
+  parts?: { text: string; id?: string }[];
 }
 
 export interface LoreIndex {

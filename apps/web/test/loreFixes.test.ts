@@ -1,0 +1,73 @@
+/** The Lore workspace's fixes from the milestone 3 tester round (issues 82 to 106). */
+import { describe, expect, it } from 'vitest';
+import { cleanSim, currentBody, newBody, newWorld } from '@fantasim/core';
+import { createHistory, nameOf, runTo, viewAt, type History } from '@fantasim/sim';
+import { buildTerrain } from '@fantasim/terrain';
+import { buildLoreIndex } from '../src/lore';
+import { parseQuery, search } from '../src/lore/model';
+import { factsOf } from '../src/history/EntityCard';
+import { countOf } from '../src/ai/AiPanel';
+
+const terrain = buildTerrain({ ...newBody('Continents', 7341), cells: 4000 });
+const h: History = runTo(createHistory(terrain, cleanSim({ seed: 11, peoples: 3, runTo: 500 })), terrain, 500);
+const world = newWorld();
+void currentBody;
+
+describe('chronicle links (#87)', () => {
+  it('links exactly the names the event recorded, never a name inside another word', () => {
+    const ix = buildLoreIndex(world, h, 500);
+    let lines = 0;
+    for (const s of h.states.slice(0, 6)) {
+      for (const l of ix.chronicle(s.id)) {
+        lines++;
+        expect(l.parts, l.text).toBeTruthy();
+        // The pieces put together are the line, and each linked piece is the whole name of its id in that year.
+        expect(l.parts!.map((p) => p.text).join('').toLowerCase()).toBe(l.text.toLowerCase());
+        for (const p of l.parts!) if (p.id) expect(p.text.toLowerCase()).toBe(nameOf(h, p.id, l.year).toLowerCase());
+      }
+    }
+    expect(lines).toBeGreaterThan(10);
+  });
+});
+
+describe('no future spoilers (#88)', () => {
+  it('search does not find a thing by a name it only takes later', () => {
+    const p = h.people.find((x) => x.epithet && x.epithetYear !== null && x.epithetYear > x.born + 5)!;
+    expect(p).toBeTruthy();
+    const before = buildLoreIndex(world, h, p.epithetYear! - 1);
+    const after = buildLoreIndex(world, h, p.epithetYear!);
+    const word = p.epithet!;
+    const found = (ix: typeof before) => search(ix, parseQuery(`"${word}"`), false).some((e) => e.id === p.id);
+    expect(found(after)).toBe(true);
+    expect(found(before)).toBe(false);
+    expect(before.entries.get(p.id)!.aliases.some((a) => a.toLowerCase().includes(word.toLowerCase()))).toBe(false);
+  });
+  it('a link written to a later name still reaches its entry', () => {
+    const p = h.people.find((x) => x.epithet && x.epithetYear !== null && x.epithetYear > x.born + 5)!;
+    const later = buildLoreIndex(world, h, p.epithetYear!).entries.get(p.id)!.title;
+    expect(buildLoreIndex(world, h, p.born).byTitle(later)?.id).toBe(p.id);
+  });
+  it('the map card shows no death year, war end or house size from after the year in view', () => {
+    const p = h.people.find((x) => x.died !== null && x.died - x.born > 20)!;
+    const y = p.born + 10;
+    const rows = factsOf(h, viewAt(h, y), p.id)!.rows;
+    const lived = rows.find((r) => r[0] === 'Lived')!;
+    expect(lived[1]).toBe(`Born in year ${p.born}`);
+    const w = h.wars.find((x) => x.end !== null && x.end > x.start + 1)!;
+    const fought = factsOf(h, viewAt(h, w.start), w.id)!.rows.find((r) => r[0] === 'Fought')!;
+    expect(fought[1]).toBe(`From year ${w.start}`);
+    const f = h.families.find((x) => x.members.some((m) => h.people[h.index[m].idx].born > x.founded + 30))!;
+    const living = factsOf(h, viewAt(h, f.founded), f.id)!.rows.find((r) => r[0] === 'Living')!;
+    expect(String(living[1])).not.toContain(`of ${f.members.length} on record`);
+  });
+});
+
+describe('the AI names count (#98)', () => {
+  it('keeps a typed number, and reads an empty box as the default', () => {
+    expect(countOf('12')).toBe(12);
+    expect(countOf('')).toBe(8);
+    expect(countOf('1')).toBe(1);
+    expect(countOf('112')).toBe(20);
+    expect(countOf('0')).toBe(1);
+  });
+});

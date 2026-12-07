@@ -17,7 +17,7 @@ import {
   type EntityKind, type History, type NameSpan, type Timeline,
   meaningOf,
 } from '@fantasim/sim';
-import { EventIndex, idsOf } from '../narrative/model';
+import { EventIndex, eventPartsOf, idsOf } from '../narrative/model';
 import type { ChronicleLine, EntryKind, EntryPlace, LoreEntry, LoreIndex, LoreLink } from './types';
 import { fold, parseWikilinks } from './wikilinks';
 
@@ -60,7 +60,8 @@ interface SimEntry {
   kind: EntityKind;
   idx: number;
   names: NameSpan[] | null;
-  aliases: string[];
+  /** Every name it has had, with the year it took each, so a name it takes later is not given away early. */
+  aliases: { name: string; year: number }[];
   from: number | null;
   to: number | null;
 }
@@ -94,15 +95,19 @@ function simBase(h: History): SimBase {
   };
   // Every name it has had, as the history gave it (a locked name is the title, the others stay findable).
   const bare: History = { ...h, renames: {} };
-  const aliasesOf = (id: string, names: NameSpan[]): string[] => {
-    const out = new Set<string>();
+  const aliasesOf = (id: string, names: NameSpan[]): SimEntry['aliases'] => {
+    const out = new Map<string, number>();
+    const add = (name: string, year: number) => {
+      if (!out.has(name) || out.get(name)! > year) out.set(name, year);
+    };
     for (const n of names) {
       const s = nameOf(bare, id, n.year);
-      out.add(cap(s));
-      if (/^the /i.test(s)) out.add(cap(s.slice(4)));
+      add(cap(s), n.year);
+      if (/^the /i.test(s)) add(cap(s.slice(4)), n.year);
     }
-    if (h.renames[id]) out.add(h.renames[id]);
-    return [...out];
+    // A name of your own is its name in every year.
+    if (h.renames[id]) add(h.renames[id], -Infinity);
+    return [...out].map(([name, year]) => ({ name, year }));
   };
   const add = (id: string, kind: EntityKind, idx: number, names: NameSpan[] | null, from: number | null, to: number | null) =>
     entries.push({ id, kind, idx, names, aliases: names ? aliasesOf(id, names) : [], from, to });
@@ -173,10 +178,16 @@ function simBase(h: History): SimBase {
     add(lm.id, 'landmark', lm.idx, lm.names, lm.natural ? null : lm.from, null);
     rel(lm.id, lm.about, 'about', lm.natural ? null : lm.from);
   }
-  for (const e of entries) if (e.kind === 'war') e.aliases = [cap(nameOf(h, e.id))];
+  for (const e of entries) if (e.kind === 'war') e.aliases = [{ name: cap(nameOf(h, e.id)), year: -Infinity }];
   const base: SimBase = { entries, byId: new Map(entries.map((e) => [e.id, e])), links, events: new EventIndex(h).sync() };
   simCache.set(h, { key, base });
   return base;
+}
+
+/** The names a thing of the history has had by a year (by its first year, if it begins later): nothing it is called only later. */
+function namesBy(s: SimEntry, year: number): string[] {
+  const by = Math.max(year, s.from ?? year);
+  return s.aliases.filter((a) => a.year <= by).map((a) => a.name);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -444,7 +455,7 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
       const gloss = exists ? meaningOf(history, s.id, year) : null;
       const fields = gloss ? { ...(read?.fields ?? {}), 'Name means': `‘${gloss.meaning}’` } : (read?.fields ?? {});
       const e: LoreEntry = {
-        id: s.id, kind: s.kind, title, aliases: s.aliases.filter((a) => a !== title), folder: DEFAULT_FOLDER[s.kind], tags: [], fields,
+        id: s.id, kind: s.kind, title, aliases: namesBy(s, year).filter((a) => a !== title), folder: DEFAULT_FOLDER[s.kind], tags: [], fields,
         body: '', summary: read?.summary ?? `Not yet in the record in year ${year}.`, from: s.from, to: spoilerFree(s.to), at: read?.at ?? null,
         images: [], authored: false, key: keyOf(s.id), folderId: null, fieldLinks: read?.links ?? {}, exists,
       };
@@ -482,6 +493,9 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
   for (const e of entries.values()) {
     name(e.title, e);
     for (const a of e.aliases) name(a, e);
+    // A link you wrote to a name it takes later still reaches it; search does not find it by that name before then.
+    const s = sim?.byId.get(e.id);
+    if (s) for (const a of s.aliases) name(a.name, e);
   }
   const rank = (e: LoreEntry) => (e.exists === false ? 100 : 0) + (e.missing ? 50 : 0) + (KIND_RANK[e.kind] ?? 20);
   const byTitle = (s: string): LoreEntry | undefined => {
@@ -540,7 +554,7 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
     for (const i of sim.events.of(id)) {
       const ev = history.events[i];
       if (ev.year > year) break;
-      out.push({ year: ev.year, text: eventText(history, ev), refs: idsOf(ev).filter((x) => x !== id) });
+      out.push({ year: ev.year, text: eventText(history, ev), refs: idsOf(ev).filter((x) => x !== id), parts: eventPartsOf(history, ev) });
     }
     return out;
   };
