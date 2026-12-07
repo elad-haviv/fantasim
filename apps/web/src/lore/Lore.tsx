@@ -32,6 +32,9 @@ import { SidePanel } from './Side';
 import { KIND_WORD, begunBy, buildLoreIndex } from './index';
 import { allTags, emptyQuery, folderTree, parseQuery, search, type FolderNode } from './model';
 import type { EntryKind, LoreEntry, LoreIndex } from './types';
+import { WorldGraph } from '../graph/WorldGraph';
+import type { ColourBy } from '../graph/model';
+import { AiPanel } from '../ai/AiPanel';
 import './lore.css';
 
 export interface LoreSlotProps {
@@ -72,9 +75,11 @@ interface Prefs {
   tab: 'article' | 'chronicle' | 'relations';
   view: 'entry' | 'graph';
   sideTab: string;
+  colourBy: ColourBy;
+  depth: 1 | 2;
 }
 const PREFS_KEY = 'fantasim.lore.v1';
-const DEFAULT_PREFS: Prefs = { tree: true, side: true, later: 'grey', tab: 'article', view: 'entry', sideTab: 'details' };
+const DEFAULT_PREFS: Prefs = { tree: true, side: true, later: 'grey', tab: 'article', view: 'entry', sideTab: 'details', colourBy: 'kind', depth: 1 };
 function loadPrefs(): Prefs {
   try {
     const p = { ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem(PREFS_KEY) ?? '{}') } as Prefs;
@@ -82,6 +87,8 @@ function loadPrefs(): Prefs {
       tree: p.tree !== false, side: p.side !== false, later: p.later === 'hide' ? 'hide' : 'grey',
       tab: (['article', 'chronicle', 'relations'] as const).includes(p.tab) ? p.tab : 'article', view: p.view === 'graph' ? 'graph' : 'entry',
       sideTab: typeof p.sideTab === 'string' ? p.sideTab : 'details',
+      colourBy: (['kind', 'folder', 'tag', 'culture', 'state'] as const).includes(p.colourBy) ? p.colourBy : 'kind',
+      depth: p.depth === 2 ? 2 : 1,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -175,6 +182,73 @@ export function Lore(props: LoreProps) {
   };
 
   const slot: LoreSlotProps = { index, selected, onSelect, year, onYear: H.setYear, world, onWorld };
+
+  // ---- the world graph and the AI help, built in unless the caller brings its own ----
+  const openEntry = (id: string) => {
+    onSelect(id);
+    setPrefs({ view: 'entry' });
+  };
+  const graph = props.graph ?? ((p: LoreSlotProps) => (
+    <WorldGraph index={p.index} selected={p.selected} onSelect={p.onSelect} onOpen={openEntry} colourBy={prefs.colourBy} onColourBy={(colourBy) => setPrefs({ colourBy })} />
+  ));
+  const languageOf = (cultureId: string) => {
+    const at = history?.index[cultureId];
+    return at && at.kind === 'culture' ? history!.cultures[at.idx].lang : null;
+  };
+  const builtInTabs: NonNullable<LoreProps['sideTabs']> = [
+    {
+      id: 'local', label: 'Graph', title: 'The open entry and its neighbours, one or two steps out',
+      render: (p) => p.selected && p.index.entries.has(p.selected) ? (
+        <div className="lore-local-graph">
+          <div className="seg" role="group" aria-label="Steps out">
+            {([1, 2] as const).map((d) => (
+              <button key={d} aria-pressed={prefs.depth === d} onClick={() => setPrefs({ depth: d })}>{d === 1 ? 'One step' : 'Two steps'}</button>
+            ))}
+          </div>
+          <WorldGraph index={p.index} selected={p.selected} onSelect={p.onSelect} onOpen={openEntry} focus={p.selected} depth={prefs.depth} compact colourBy={prefs.colourBy} />
+        </div>
+      ) : <p className="lore-hint">Open an entry to see its neighbours here.</p>,
+    },
+    {
+      id: 'ai', label: 'AI', title: 'Ask the lore, review, rewrite, draft, names and fields, with your own key',
+      render: (p) => (
+        <AiPanel
+          index={p.index}
+          selectedId={p.selected}
+          onOpen={openEntry}
+          languageOf={history ? languageOf : undefined}
+          onApplyText={(text) => {
+            if (entry) edit(entry, { text });
+            say('The rewrite is in the article. Undo brings the old text back.');
+          }}
+          onCreateDraft={(d) => {
+            const made = addNote(lore, d.title, now());
+            if (!made) return setLore(null);
+            const r = made.lore.entries[made.id];
+            const next = withRecord(made.lore, made.id, r, { text: d.body, noteKind: d.kind, tags: ['draft'] }, now());
+            setLore(next);
+            onSelect(made.id);
+            setPrefs({ view: 'entry', tab: 'article' });
+            say(`Saved the draft “${d.title}” as a note tagged draft.`);
+          }}
+          onAcceptFields={(id, accepted) => {
+            const e = index.entries.get(id);
+            if (!e) return;
+            const fields: Record<string, string> = { ...(lore.entries[e.key!]?.fields ?? {}) };
+            let noteKind: string | undefined;
+            for (const a of accepted) {
+              if (a.what === 'kind') { noteKind = a.value; continue; }
+              const name = a.what === 'from' ? 'from' : a.what === 'to' ? 'to' : a.name;
+              const target = a.target ? index.entries.get(a.target) : null;
+              fields[name] = target ? `[[${target.id}|${target.title}]]` : a.value;
+            }
+            edit(e, e.kind === 'note' && noteKind ? { fields, noteKind } : { fields });
+            say(`Added ${accepted.length === 1 ? 'one field' : accepted.length + ' fields'} to “${e.title}”.`);
+          }}
+        />
+      ),
+    },
+  ];
   const q = useMemo(() => {
     const parsed = parseQuery(query);
     if (kind) parsed.kinds.push(kind);
@@ -297,18 +371,18 @@ export function Lore(props: LoreProps) {
             <button
               type="button"
               className={prefs.view === 'graph' && props.graph ? 'on' : ''}
-              aria-pressed={prefs.view === 'graph' && !!props.graph}
-              disabled={!props.graph}
+              aria-pressed={prefs.view === 'graph'}
+              disabled={false}
               onClick={() => setPrefs({ view: 'graph' })}
-              title={props.graph ? 'The world as a graph of links' : 'The world graph is not here yet'}
+              title="The world as a graph of links"
             >
               Graph
             </button>
           </div>
           {index.hasHistory && <span className="lore-year">Year {year}</span>}
         </div>
-        {prefs.view === 'graph' && props.graph ? (
-          <div className="lore-graph-slot">{props.graph(slot)}</div>
+        {prefs.view === 'graph' ? (
+          <div className="lore-graph-slot">{graph(slot)}</div>
         ) : entry ? (
           <EntryView
             key={entry.id}
@@ -351,7 +425,7 @@ export function Lore(props: LoreProps) {
           world={world}
           tab={prefs.sideTab}
           onTab={(sideTab) => setPrefs({ sideTab })}
-          extra={props.sideTabs ?? []}
+          extra={[...builtInTabs, ...(props.sideTabs ?? [])]}
           slot={slot}
           onSelect={onSelect}
           onEdit={edit}

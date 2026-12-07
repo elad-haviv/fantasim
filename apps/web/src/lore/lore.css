@@ -181,3 +181,7 @@
 .lore-thumbs img { width: 100%; height: 90px; object-fit: cover; border: 1px solid var(--line); border-radius: 6px; background: var(--paper); }
 .lore-thumbs button { font-size: 13.5px; }
 .lore-backlinks { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; }
+
+.lore-local-graph { display: flex; flex-direction: column; gap: 8px; height: calc(100vh - 290px); min-height: 360px; }
+.lore-local-graph > :last-child { flex: 1; min-height: 0; }
+.lore-hint { color: var(--muted, #555d6a); font-size: 16px; margin: 12px 0; }

@@ -15,6 +15,7 @@ import {
 import {
   eventText, nameOf, popAt, roleAt, titleAt, valueAt, STATE_TIERS,
   type EntityKind, type History, type NameSpan, type Timeline,
+  meaningOf,
 } from '@fantasim/sim';
 import { EventIndex, idsOf } from '../narrative/model';
 import type { ChronicleLine, EntryKind, EntryPlace, LoreEntry, LoreIndex, LoreLink } from './types';
@@ -439,8 +440,11 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
       const exists = s.from === null || s.from <= year;
       const read = exists ? readSim(history, s, year, body.id) : null;
       const title = cap(nameOf(history, s.id, Math.max(year, s.from ?? year)));
+      // What the name means in its people's tongue, while it still carries that name.
+      const gloss = exists ? meaningOf(history, s.id, year) : null;
+      const fields = gloss ? { ...(read?.fields ?? {}), 'Name means': `‘${gloss.meaning}’` } : (read?.fields ?? {});
       const e: LoreEntry = {
-        id: s.id, kind: s.kind, title, aliases: s.aliases.filter((a) => a !== title), folder: DEFAULT_FOLDER[s.kind], tags: [], fields: read?.fields ?? {},
+        id: s.id, kind: s.kind, title, aliases: s.aliases.filter((a) => a !== title), folder: DEFAULT_FOLDER[s.kind], tags: [], fields,
         body: '', summary: read?.summary ?? `Not yet in the record in year ${year}.`, from: s.from, to: spoilerFree(s.to), at: read?.at ?? null,
         images: [], authored: false, key: keyOf(s.id), folderId: null, fieldLinks: read?.links ?? {}, exists,
       };

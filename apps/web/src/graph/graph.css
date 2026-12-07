@@ -27,5 +27,8 @@
 .wg-line { display: inline-block; width: 22px; height: 0; border-top: 2px solid rgba(150, 128, 92, 0.7); }
 .wg-key > span { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; margin-right: 8px; }
 .wg-dash { border-top: 2px dashed #1f5fa8; }
-.wg-compact .wg-body { grid-template-columns: minmax(0, 1fr) 170px; }
+.wg-compact .wg-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; }
+.wg-compact .wg-legend { border-left: 0; border-top: 1px solid var(--line); max-height: 150px; }
+.wg-compact .wg-legend ul { display: flex; flex-wrap: wrap; gap: 0 6px; }
+.wg-compact .wg-legend li button { width: auto; }
 .wg-compact .wg-search { flex-basis: 180px; }
