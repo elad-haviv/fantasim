@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { addNote, blankRecord, cleanSim, currentBody, emptyLore, loreKey, newBody, newWorld, withBody, withLore, withRecord, withRename, withSim, withAnnotations, addAnnotation, emptyAnnotations, simOf, type WorldFile } from '@fantasim/core';
+import { addFolder, addNote, blankRecord, cleanSim, currentBody, emptyLore, loreKey, newBody, newWorld, withBody, withLore, withRecord, withRename, withSim, withAnnotations, addAnnotation, emptyAnnotations, simOf, type WorldFile } from '@fantasim/core';
 import { createHistory, nameOf, runTo, setRenames, type History } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
 import { begunBy, buildLoreIndex, completeLink, openLinkAt, parseWikilinks } from '../src/lore';
@@ -194,5 +194,11 @@ describe('searching and relations in words', () => {
     expect(root.folders.find((f) => f.name === 'Mine')?.folderId).toBe('f');
     expect(root.count).toBe(ix.entries.size);
     expect(root.folders.find((f) => f.name === 'Places')!.folders.map((f) => f.name)).toEqual(['Landmarks', 'Settlements']);
+  });
+  it('shows two folders made with one name as two, each its own (#105)', () => {
+    const a = addFolder(emptyLore(), 'SharedName', null, 1)!;
+    const b = addFolder(a.lore, 'SharedName', null, 2)!;
+    const root = folderTree([], b.lore);
+    expect(root.folders.map((f) => [f.name, f.folderId])).toEqual([['SharedName', a.id], ['SharedName 2', b.id]]);
   });
 });

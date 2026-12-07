@@ -9,15 +9,15 @@
  * once per history and kept, and only titles, fields and places are read again for the year.
  */
 import {
-  annotationCentre, annotationName, annotationsOf, currentBody, listBodies, loreKey, loreOf, isBodyScoped,
-  type Lore, type LoreRecord, type WorldFile,
+  annotationCentre, annotationName, annotationsOf, currentBody, listBodies, loreKey, loreOf, isBodyScoped, renameOf, simOf, withLore,
+  type Body, type Lore, type LoreRecord, type WorldFile,
 } from '@fantasim/core';
 import {
   eventText, nameOf, popAt, roleAt, titleAt, valueAt, STATE_TIERS,
   type EntityKind, type History, type NameSpan, type Timeline,
   meaningOf,
 } from '@fantasim/sim';
-import { EventIndex, idsOf } from '../narrative/model';
+import { EventIndex, eventPartsOf, idsOf } from '../narrative/model';
 import type { ChronicleLine, EntryKind, EntryPlace, LoreEntry, LoreIndex, LoreLink } from './types';
 import { fold, parseWikilinks } from './wikilinks';
 
@@ -60,7 +60,8 @@ interface SimEntry {
   kind: EntityKind;
   idx: number;
   names: NameSpan[] | null;
-  aliases: string[];
+  /** Every name it has had, with the year it took each, so a name it takes later is not given away early. */
+  aliases: { name: string; year: number }[];
   from: number | null;
   to: number | null;
 }
@@ -94,15 +95,19 @@ function simBase(h: History): SimBase {
   };
   // Every name it has had, as the history gave it (a locked name is the title, the others stay findable).
   const bare: History = { ...h, renames: {} };
-  const aliasesOf = (id: string, names: NameSpan[]): string[] => {
-    const out = new Set<string>();
+  const aliasesOf = (id: string, names: NameSpan[]): SimEntry['aliases'] => {
+    const out = new Map<string, number>();
+    const add = (name: string, year: number) => {
+      if (!out.has(name) || out.get(name)! > year) out.set(name, year);
+    };
     for (const n of names) {
       const s = nameOf(bare, id, n.year);
-      out.add(cap(s));
-      if (/^the /i.test(s)) out.add(cap(s.slice(4)));
+      add(cap(s), n.year);
+      if (/^the /i.test(s)) add(cap(s.slice(4)), n.year);
     }
-    if (h.renames[id]) out.add(h.renames[id]);
-    return [...out];
+    // A name of your own is its name in every year.
+    if (h.renames[id]) add(h.renames[id], -Infinity);
+    return [...out].map(([name, year]) => ({ name, year }));
   };
   const add = (id: string, kind: EntityKind, idx: number, names: NameSpan[] | null, from: number | null, to: number | null) =>
     entries.push({ id, kind, idx, names, aliases: names ? aliasesOf(id, names) : [], from, to });
@@ -122,6 +127,18 @@ function simBase(h: History): SimBase {
     spans(st.rulerT, st.ended, (v, a, b) => v >= 0 && rel(st.id, h.people[v]?.id, 'ruler', a, b));
     rel(st.id, st.parent, 'parent', st.founded);
     if (st.ended !== null) rel(st.id, st.heir, 'passed to', st.ended);
+    // A realm's people and faith are those of its capital, as on the map card.
+    spans(st.capitalT, st.ended, (v, a, b) => {
+      const town = v >= 0 ? h.settlements[v] : null;
+      if (!town) return;
+      const within = (t: Timeline, list: { id: string }[], label: string) =>
+        spans(t, town.ended, (x, c, d) => {
+          const from = Math.max(a, c), until = b === null ? d : d === null ? b : Math.min(b, d);
+          if (x >= 0 && (until === null || until > from)) rel(st.id, list[x]?.id, label, from, until);
+        });
+      within(town.cultureT, h.cultures, 'culture');
+      within(town.faithT, h.faiths, 'faith');
+    });
   }
   for (const c of h.cultures) {
     add(c.id, 'culture', c.idx, c.names, c.founded, c.ended);
@@ -173,10 +190,23 @@ function simBase(h: History): SimBase {
     add(lm.id, 'landmark', lm.idx, lm.names, lm.natural ? null : lm.from, null);
     rel(lm.id, lm.about, 'about', lm.natural ? null : lm.from);
   }
-  for (const e of entries) if (e.kind === 'war') e.aliases = [cap(nameOf(h, e.id))];
+  // A people's tongue is found under the people: "Velari tongue" finds the Velari.
+  for (const e of entries) if (e.kind === 'culture') e.aliases = [...e.aliases, ...e.aliases.filter((a) => !/^the /i.test(a.name)).map((a) => ({ name: `${a.name} tongue`, year: a.year }))];
+  for (const e of entries) if (e.kind === 'war') e.aliases = [{ name: cap(nameOf(h, e.id)), year: -Infinity }];
   const base: SimBase = { entries, byId: new Map(entries.map((e) => [e.id, e])), links, events: new EventIndex(h).sync() };
   simCache.set(h, { key, base });
   return base;
+}
+
+/** "the Velari tongue": a people's language, by the people's name in a year. */
+export function languageName(h: History, cultureId: string, year: number): string {
+  return `the ${nameOf(h, cultureId, year).replace(/^the /i, '')} tongue`;
+}
+
+/** The names a thing of the history has had by a year (by its first year, if it begins later): nothing it is called only later. */
+function namesBy(s: SimEntry, year: number): string[] {
+  const by = Math.max(year, s.from ?? year);
+  return s.aliases.filter((a) => a.year <= by).map((a) => a.name);
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -242,6 +272,12 @@ function readSim(h: History, e: SimEntry, year: number, body: string): Read {
         fields.Ruler = `${titleAt(h, h.people[r], t)} ${fields.Ruler}`;
       }
       link('Rose out of', st.parent);
+      const ct0 = town(c);
+      if (ct0) {
+        const cu = valueAt(ct0.cultureT, t), fa = valueAt(ct0.faithT, t);
+        if (cu >= 0) link('People', h.cultures[cu]?.id);
+        if (fa >= 0) link('Faith', h.faiths[fa]?.id);
+      }
       const gone = st.ended !== null && st.ended <= year;
       if (gone) {
         fields.Ended = `${st.ended} (${st.endCause ?? 'ended'})`;
@@ -260,6 +296,7 @@ function readSim(h: History, e: SimEntry, year: number, body: string): Read {
       fields.Began = g.founded;
       link(e.kind === 'culture' ? 'Grew out of' : 'Broke from', g.parent);
       if (e.kind === 'faith') link('Holy site', h.faiths[e.idx].holySite);
+      else fields.Language = `${cap(languageName(h, g.id, year))}`;
       if (g.ended !== null && g.ended <= year) fields.Ended = g.ended;
       summary = `${e.kind === 'culture' ? 'A people' : 'A faith'} that began in ${g.founded}.`;
       at = place(g.lon, g.lat);
@@ -444,7 +481,7 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
       const gloss = exists ? meaningOf(history, s.id, year) : null;
       const fields = gloss ? { ...(read?.fields ?? {}), 'Name means': `‘${gloss.meaning}’` } : (read?.fields ?? {});
       const e: LoreEntry = {
-        id: s.id, kind: s.kind, title, aliases: s.aliases.filter((a) => a !== title), folder: DEFAULT_FOLDER[s.kind], tags: [], fields,
+        id: s.id, kind: s.kind, title, aliases: namesBy(s, year).filter((a) => a !== title), folder: DEFAULT_FOLDER[s.kind], tags: [], fields,
         body: '', summary: read?.summary ?? `Not yet in the record in year ${year}.`, from: s.from, to: spoilerFree(s.to), at: read?.at ?? null,
         images: [], authored: false, key: keyOf(s.id), folderId: null, fieldLinks: read?.links ?? {}, exists,
       };
@@ -462,8 +499,9 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
         e = entry(r.id, 'note', r.title || 'Untitled note', [], DEFAULT_FOLDER.note, {}, '');
         if (r.noteKind) e.fields.Kind = r.noteKind;
       } else {
-        // A thing of a history that is not on hand: still listed, by the name it had.
-        e = entry(r.id, kindOfId(r.id), r.title || r.id, [], [MISSING_FOLDER], {}, history ? 'This is not in the history on hand.' : 'Run history to see what the simulation knows of it.');
+        // A thing of a history that is not on hand: still listed, by the name it had (or the name you gave it).
+        const own = renameOf(simOf(body), r.id)?.name;
+        e = entry(r.id, kindOfId(r.id), own ? cap(own) : r.title || r.id, [], [MISSING_FOLDER], {}, history ? 'This is not in the history on hand.' : 'Run history to see what the simulation knows of it.');
         e.missing = true;
       }
       entries.set(r.id, e);
@@ -482,6 +520,9 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
   for (const e of entries.values()) {
     name(e.title, e);
     for (const a of e.aliases) name(a, e);
+    // A link you wrote to a name it takes later still reaches it; search does not find it by that name before then.
+    const s = sim?.byId.get(e.id);
+    if (s) for (const a of s.aliases) name(a.name, e);
   }
   const rank = (e: LoreEntry) => (e.exists === false ? 100 : 0) + (e.missing ? 50 : 0) + (KIND_RANK[e.kind] ?? 20);
   const byTitle = (s: string): LoreEntry | undefined => {
@@ -540,7 +581,7 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
     for (const i of sim.events.of(id)) {
       const ev = history.events[i];
       if (ev.year > year) break;
-      out.push({ year: ev.year, text: eventText(history, ev), refs: idsOf(ev).filter((x) => x !== id) });
+      out.push({ year: ev.year, text: eventText(history, ev), refs: idsOf(ev).filter((x) => x !== id), parts: eventPartsOf(history, ev), at: ev.cell >= 0 ? { lon: ev.lon, lat: ev.lat } : null });
     }
     return out;
   };
@@ -581,6 +622,26 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
     e.authored = !!(r.text.trim() || r.tags.length || Object.keys(r.fields).length || r.folder || r.images.length || r.id.startsWith('note:'));
     if (r.title && e.kind === 'note') e.title = r.title;
   }
+}
+
+/**
+ * The world with the saved name of each entry you wrote on brought up to date with the names you gave on a body,
+ * so that what is kept is listed under its new name when its thing is not on hand. Unchanged when nothing differs.
+ */
+export function withLockedTitles(world: WorldFile, body: Body): WorldFile {
+  const lore = loreOf(world);
+  if (!body.sim || !Object.keys(lore.entries).length) return world;
+  let entries: Lore['entries'] | null = null;
+  for (const a of body.sim.authored) {
+    if (a.kind !== 'rename') continue;
+    const key = loreKey(a.target, body.id);
+    const r = lore.entries[key];
+    const title = cap(a.name);
+    if (!r || r.title === title) continue;
+    entries ??= { ...lore.entries };
+    entries[key] = { ...r, title };
+  }
+  return entries ? withLore(world, { ...lore, entries }) : world;
 }
 
 /** A record for an entry, as the world file keeps it: the one there, or a blank one to start from. */

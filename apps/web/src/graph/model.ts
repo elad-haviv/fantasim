@@ -44,17 +44,47 @@ const KIND_COLOUR: Partial<Record<EntryKind, string>> = {
 export const existsIn = (e: LoreEntry, year: number): boolean => (e.from === null || e.from <= year) && (e.to === null || e.to >= year);
 export const linkIn = (l: LoreLink, year: number): boolean => (l.since === null || l.since <= year) && (l.until === null || l.until >= year);
 
-/** The group an entry falls in for a colouring. Culture and state come from its relations (or itself). */
-export function groupOf(index: LoreIndex, e: LoreEntry, by: ColourBy, out: Map<string, string[]>): string {
+/** Begun by this year (it may have ended since). */
+const begun = (e: LoreEntry, year: number): boolean => e.from === null || e.from <= year;
+
+/** Field names that name an entry's state or culture, best first. */
+const FIELD_FOR: Record<'culture' | 'state', string[]> = { state: ['Realm', 'Titles', 'Attacker', 'Belongs to'], culture: ['People', 'Culture'] };
+/** Field names that name the place an entry belongs to, whose state or culture it then takes. */
+const PLACE_FIELDS = ['Home', 'Last home', 'Capital', 'Began at', 'Holy site', 'Found at', 'Belongs to'];
+
+/**
+ * The group an entry falls in for a colouring. Culture and state come from the entry itself (a
+ * state is its own group), then its fields (Realm, People), then its relations either way (a reign
+ * is stored state to ruler), then its place (a person's home, a state's capital).
+ */
+export function groupOf(index: LoreIndex, e: LoreEntry, by: ColourBy, out: Map<string, string[]>, inc: Map<string, string[]> = new Map()): string {
   switch (by) {
     case 'kind': return e.kind;
     case 'folder': return e.folder[0] ?? '(no folder)';
     case 'tag': return e.tags[0] ?? '(no tag)';
     case 'culture':
     case 'state': {
-      if (e.kind === by) return e.id;
-      for (const to of out.get(e.id) ?? []) if (index.entries.get(to)?.kind === by) return to;
-      const f = e.fields[by];
+      const is = (id: string | undefined): id is string => !!id && index.entries.get(id)?.kind === by;
+      const direct = (x: LoreEntry): string | null => {
+        if (x.kind === by) return x.id;
+        const fl = x.fieldLinks ?? {};
+        for (const k of FIELD_FOR[by]) if (is(fl[k])) return fl[k];
+        for (const to of out.get(x.id) ?? []) if (is(to)) return to;
+        for (const from of inc.get(x.id) ?? []) if (is(from)) return from;
+        return null;
+      };
+      const own = direct(e);
+      if (own) return own;
+      // Through the place it belongs to.
+      const fl = e.fieldLinks ?? {};
+      const places = [...PLACE_FIELDS.map((k) => fl[k]), ...(out.get(e.id) ?? [])];
+      for (const id of places) {
+        const pl = id ? index.entries.get(id) : undefined;
+        if (pl?.kind !== 'settlement') continue;
+        const g = direct(pl);
+        if (g) return g;
+      }
+      const f = e.fields[by] ?? e.fields[FIELD_FOR[by][0]];
       return typeof f === 'string' ? f : `(no ${by})`;
     }
   }
@@ -77,21 +107,28 @@ export interface GraphModel {
   adj: number[][];
   /** Group key of each node. */
   group: string[];
+  /** True for a node that has ended by the year in view (a local graph keeps them, greyed). */
+  ended: boolean[];
   groups: Group[];
 }
 
 /**
  * The graph for a year: entries that exist then, and links that hold then. With `focus`, only the
- * entries within `depth` steps of it (the local graph).
+ * entries within `depth` steps of it (the local graph): there the focus and its neighbours are kept
+ * even if they have ended (a dead person, a fallen realm, a war that is over), marked in `ended`.
  */
 export function buildModel(index: LoreIndex, by: ColourBy, opts: { focus?: string | null; depth?: number; allYears?: boolean } = {}): GraphModel {
   const year = index.year;
-  const live = (e: LoreEntry) => opts.allYears || existsIn(e, year);
+  const local = !!opts.focus && index.entries.has(opts.focus);
+  const live = (e: LoreEntry) => opts.allYears || (local ? begun(e, year) : existsIn(e, year));
   const links = index.links.filter((l) => (opts.allYears || linkIn(l, year)) && l.from !== l.to);
-  const out = new Map<string, string[]>();
-  for (const l of links) if (l.kind === 'relation') (out.get(l.from) ?? out.set(l.from, []).get(l.from)!).push(l.to);
+  const out = new Map<string, string[]>(), inc = new Map<string, string[]>();
+  for (const l of links) if (l.kind === 'relation') {
+    (out.get(l.from) ?? out.set(l.from, []).get(l.from)!).push(l.to);
+    (inc.get(l.to) ?? inc.set(l.to, []).get(l.to)!).push(l.from);
+  }
   let keep: Set<string> | null = null;
-  if (opts.focus && index.entries.has(opts.focus)) {
+  if (local && opts.focus) {
     const nb = new Map<string, string[]>();
     for (const l of links) {
       (nb.get(l.from) ?? nb.set(l.from, []).get(l.from)!).push(l.to);
@@ -105,7 +142,7 @@ export function buildModel(index: LoreIndex, by: ColourBy, opts: { focus?: strin
       ring = next;
     }
   }
-  const nodes = [...index.entries.values()].filter((e) => live(e) && (!keep || keep.has(e.id))).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const nodes = [...index.entries.values()].filter((e) => (!keep || keep.has(e.id)) && (live(e) || e.id === opts.focus)).sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
   const at = new Map(nodes.map((e, i) => [e.id, i]));
   const seen = new Set<string>();
   const edges: GraphModel['edges'] = [];
@@ -120,7 +157,8 @@ export function buildModel(index: LoreIndex, by: ColourBy, opts: { focus?: strin
     adj[a].push(b);
     adj[b].push(a);
   }
-  const group = nodes.map((e) => groupOf(index, e, by, out));
+  const group = nodes.map((e) => groupOf(index, e, by, out, inc));
+  const ended = nodes.map((e) => !opts.allYears && !existsIn(e, year));
   const counts = new Map<string, number>();
   for (const g of group) counts.set(g, (counts.get(g) ?? 0) + 1);
   const order = [...counts.entries()].sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1));
@@ -131,7 +169,7 @@ export function buildModel(index: LoreIndex, by: ColourBy, opts: { focus?: strin
     const colour = by === 'kind' ? KIND_COLOUR[key as EntryKind] ?? OTHER : none || i >= PALETTE.length ? OTHER : PALETTE[i];
     return { key, label, colour, shape: by === 'kind' ? KIND_SHAPE[key as EntryKind] ?? 'circle' : null, count };
   });
-  return { nodes, edges, adj, group, groups };
+  return { nodes, edges, adj, group, ended, groups };
 }
 
 /** Entries whose title or alias contains the text, best first (starts-with before contains, shorter first). */

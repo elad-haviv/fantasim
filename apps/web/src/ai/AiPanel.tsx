@@ -165,6 +165,12 @@ function Sources({ sources, onOpen }: { sources: Source[]; onOpen?(id: string): 
   );
 }
 
+/** How many names a typed count asks for: a whole number from 1 to 20, or 8 while the box is empty or unreadable. */
+export function countOf(text: string): number {
+  const n = Math.round(Number(text));
+  return text.trim() && Number.isFinite(n) ? Math.max(1, Math.min(20, n)) : 8;
+}
+
 const Help = ({ children }: { children: ReactNode }) => <p className="ai-help">{children}</p>;
 
 function AskTab({ index, run, busy, onOpen }: Shared) {
@@ -302,7 +308,9 @@ function NamesTab({ index, run, busy, languageOf, hasKey, selectedId }: Shared &
   const [culture, setCulture] = useState<string>(() => (selectedId && cultures.some((c) => c.id === selectedId) ? selectedId : cultures[0]?.id ?? ''));
   const [kind, setKind] = useState<NameKind>('place');
   const [brief, setBrief] = useState('');
-  const [count, setCount] = useState(8);
+  // What is typed stays as typed (an empty box while you type a new number); the count is read from it.
+  const [countText, setCountText] = useState('8');
+  const count = countOf(countText);
   const [round, setRound] = useState(0);
   const [list, setList] = useState<NameIdea[] | null>(null);
   if (!cultures.length) return <p className="ai-empty">No culture with a language yet.</p>;
@@ -312,9 +320,9 @@ function NamesTab({ index, run, busy, languageOf, hasKey, selectedId }: Shared &
     <>
       <Help>Names in a culture's own language, each with its meaning. Without a key the language makes them; with one, the model picks the roots to fit your brief.</Help>
       <div className="ai-grid">
-        <label>Culture <select value={culture} onChange={(e) => setCulture(e.target.value)}>{cultures.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
+        <label className="ai-wide">Culture <select value={culture} onChange={(e) => setCulture(e.target.value)}>{cultures.map((c) => <option key={c.id} value={c.id}>{c.title}</option>)}</select></label>
         <label>For <select value={kind} onChange={(e) => setKind(e.target.value as NameKind)}>{NAME_KINDS.map((k) => <option key={k.id} value={k.id}>{k.label}</option>)}</select></label>
-        <label>How many <input type="number" min={1} max={20} value={count} onChange={(e) => setCount(Math.max(1, Math.min(20, Number(e.target.value) || 1)))} /></label>
+        <label>How many <input type="number" min={1} max={20} value={countText} onChange={(e) => setCountText(e.target.value)} onBlur={() => setCountText(String(count))} /></label>
       </div>
       <input type="text" value={brief} onChange={(e) => setBrief(e.target.value)} placeholder="Brief, such as harbour towns, or a warrior queen" aria-label="Brief" />
       <div className="ai-row">

@@ -6,7 +6,7 @@
 
 import { ANNOTATION_LIMITS, cleanAnnotations, type AnnotationCuts, type Annotations } from './annotations';
 import { SIMULATOR_VERSION, cleanSim, type SimSettings } from './simulation';
-import { cleanLore, loreWarnings, type Lore, type LoreCuts } from './lore';
+import { cleanLore, loreWarnings, noLoreCuts, type Lore, type LoreCuts } from './lore';
 
 /** 0.1.0 was milestone 1a (file format 0); 0.2.0 is milestone 1b (file format 1). Kept in step with the package versions. */
 export const APP_VERSION = '0.2.0';
@@ -825,7 +825,7 @@ export function readWorld(text: string): ReadWorld {
   for (const p of found.manyPictures) {
     warnings.push(`${all.length === 1 ? 'It' : `“${p.name}”`} uses ${p.pictures} different pictures; a body can show ${MAX_IMAGES}, so the layers with the others show none until some are removed.`);
   }
-  const loreCuts: LoreCuts = { over: [], unreadable: 0, badImages: 0 };
+  const loreCuts: LoreCuts = noLoreCuts();
   const lore = r.lore !== undefined ? cleanLore(r.lore, loreCuts, (id) => ids.now(id) as string) : undefined;
   warnings.push(...loreWarnings(loreCuts));
   const world: WorldFile = {
