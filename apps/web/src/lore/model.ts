@@ -2,7 +2,7 @@
  * The Lore workspace's reading of the index: the folder tree, search and filters, and relations in words.
  * All pure: no DOM, no React.
  */
-import type { Lore } from '@fantasim/core';
+import { isBlank, withRecord, withoutRecord, type Lore, type LoreRecord } from '@fantasim/core';
 import { KIND_WORD, begunBy } from './index';
 import type { EntryKind, LoreEntry, LoreIndex, LoreLink } from './types';
 import { fold } from './wikilinks';
@@ -259,4 +259,17 @@ export function yearsText(e: LoreEntry, year: number): string {
   if (e.from > year) return `Not yet in the world in year ${year}`;
   if (e.kind === 'person') return e.to !== null ? `${e.from} to ${e.to}` : `Born ${e.from}`;
   return e.to !== null ? `${e.from} to ${e.to}` : `Since ${e.from}`;
+}
+
+// ---- changes to a record ----
+
+/**
+ * The lore with a change to one record. When `dropBlank` is set and the change leaves nothing of yours in it
+ * (no text, tags, fields, folder or pictures), the record goes, rather than staying in the file empty.
+ * Null when the encyclopaedia is full.
+ */
+export function withEdit(lore: Lore, key: string, base: LoreRecord, patch: Parameters<typeof withRecord>[3], now: string, dropBlank: boolean): Lore | null {
+  const next = withRecord(lore, key, base, patch, now);
+  if (next && dropBlank && isBlank(next.entries[key])) return withoutRecord(next, key);
+  return next;
 }

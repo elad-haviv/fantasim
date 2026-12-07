@@ -1,10 +1,10 @@
 /** The Lore workspace's fixes from the milestone 3 tester round (issues 82 to 106). */
 import { describe, expect, it } from 'vitest';
-import { cleanSim, currentBody, newBody, newWorld } from '@fantasim/core';
+import { blankRecord, cleanSim, currentBody, loreOf, newBody, newWorld } from '@fantasim/core';
 import { createHistory, nameOf, runTo, viewAt, type History } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
 import { buildLoreIndex } from '../src/lore';
-import { parseQuery, relationGroups, search } from '../src/lore/model';
+import { parseQuery, relationGroups, search, withEdit } from '../src/lore/model';
 import { factsOf } from '../src/history/EntityCard';
 import { countOf } from '../src/ai/AiPanel';
 
@@ -89,5 +89,17 @@ describe('states and peoples in Lore (#82)', () => {
     const c = [...ix.entries.values()].find((e) => e.kind === 'culture' && e.exists)!;
     expect(String(c.fields.Language)).toBe(`The ${c.title.replace(/^The /, '')} tongue`);
     expect(ix.byTitle(`${c.title} tongue`)?.id).toBe(c.id);
+  });
+});
+
+describe('emptied records (#103)', () => {
+  it('a record emptied of everything you wrote is dropped, unless asked to keep it', () => {
+    const base = blankRecord('s:1:0', 'An Mi', 't0', 'b1');
+    let lore = withEdit(loreOf(world), 'b1/s:1:0', base, { title: 'An Mi', text: 'A port.' }, 't1', true)!;
+    expect(lore.entries['b1/s:1:0'].text).toBe('A port.');
+    lore = withEdit(lore, 'b1/s:1:0', base, { text: '' }, 't2', true)!;
+    expect(lore.entries['b1/s:1:0']).toBeUndefined();
+    const kept = withEdit(loreOf(world), 'b1/s:1:0', base, { text: '' }, 't2', false)!;
+    expect(kept.entries['b1/s:1:0']).toBeTruthy();
   });
 });

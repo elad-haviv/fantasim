@@ -76,7 +76,7 @@ export function EntryView(p: EntryViewProps) {
             Open in Map
           </button>
           <MoveTo entry={e} lore={lore} onMove={(folder) => p.onEdit(e, { folder })} />
-          {e.kind === 'note' && (
+          {(e.kind === 'note' || e.missing) && (
             <button
               type="button"
               className="danger"
@@ -85,9 +85,9 @@ export function EntryView(p: EntryViewProps) {
                 p.onSelect(null);
                 p.say(`Deleted “${e.title}”. Undo brings it back.`);
               }}
-              title="Delete this note. Undo brings it back."
+              title={e.kind === 'note' ? 'Delete this note. Undo brings it back.' : 'Delete what you wrote about it. Undo brings it back.'}
             >
-              Delete note
+              {e.kind === 'note' ? 'Delete note' : 'Delete entry'}
             </button>
           )}
         </div>

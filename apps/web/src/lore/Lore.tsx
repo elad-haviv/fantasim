@@ -30,7 +30,7 @@ import { isTyping } from '../keys';
 import { EntryView } from './Entry';
 import { SidePanel } from './Side';
 import { KIND_WORD, begunBy, buildLoreIndex } from './index';
-import { allTags, emptyQuery, folderTree, parseQuery, search, type FolderNode } from './model';
+import { allTags, emptyQuery, folderTree, parseQuery, search, withEdit, type FolderNode } from './model';
 import type { EntryKind, LoreEntry, LoreIndex } from './types';
 import { WorldGraph } from '../graph/WorldGraph';
 import type { ColourBy } from '../graph/model';
@@ -177,7 +177,8 @@ export function Lore(props: LoreProps) {
     const base = blankRecord(e.id, e.title, now(), isBodyScoped(e.id) ? body.id : null);
     // The name it has now is kept with what you wrote, so the entry can be listed when its thing is not on hand.
     const title = e.kind === 'note' || e.missing ? undefined : e.title;
-    setLore(withRecord(loreOf(world), key, base, title !== undefined ? { title, ...patch } : patch, now()), tag);
+    // Emptied of everything you wrote, a record of a thing on hand is dropped; one not on hand stays until you delete it.
+    setLore(withEdit(loreOf(world), key, base, title !== undefined ? { title, ...patch } : patch, now(), !e.missing && e.kind !== 'note'), tag);
   }, [world, body.id, setLore]);
 
   const newNote = (folder: string | null = null) => {
