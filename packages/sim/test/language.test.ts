@@ -111,6 +111,35 @@ describe('names over a long history', () => {
     }
   });
 
+  it('build every two-root given name from both roots, and give every person a meaning', () => {
+    const k = (s: string) => s[0].toLowerCase().replace('c', 'k');
+    for (const h of runs) {
+      const people = h.people.slice(0, 1500);
+      for (const p of people) {
+        const g = meaningOf(h, p.id);
+        expect(g, p.given).not.toBeNull();
+        expect(g!.meaning).toBe(g!.parts.map((q) => q.meaning).join(' '));
+        if (g!.parts.length === 2) {
+          const lang = h.cultures[h.index[g!.culture].idx].lang;
+          const first = lang.headFirst ? g!.parts[1] : g!.parts[0];
+          expect(k(p.given), `${p.given} '${g!.meaning}'`).toBe(k(first.word));
+        }
+      }
+    }
+  });
+
+  it('keep two-root person names from dropping a root when the ending is long', () => {
+    for (let i = 0; i < 12; i++) {
+      const lang = makeLanguage(`n${i}|c:${i}:0`);
+      for (let j = 0; j < 300; j++) {
+        const n = personName(lang, `ai|t|${j}`, j % 2 === 0);
+        if (n.parts.length < 2) continue;
+        const first = lang.headFirst ? n.parts[1] : n.parts[0];
+        expect(n.name[0].toLowerCase().replace('c', 'k'), `${n.name} '${n.meaning}'`).toBe(first.word[0].toLowerCase().replace('c', 'k'));
+      }
+    }
+  });
+
   it('sound different between unrelated cultures', () => {
     const h = runs[0];
     const firsts = h.cultures.filter((c) => !c.parent);

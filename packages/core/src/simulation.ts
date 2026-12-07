@@ -6,7 +6,7 @@
 import { keyed } from './rng';
 
 /** Bump when the same inputs would give a different history. Recorded in the world file as `simulator`. */
-export const SIMULATOR_VERSION = 'history-4';
+export const SIMULATOR_VERSION = 'history-5';
 
 /** One starting people. Deliberately small and species-neutral: it says how they live, not what they are. */
 export interface PeopleDef {
