@@ -83,9 +83,12 @@ export interface HistoryApi {
   pins: PinStatus[];
   /** The simulator version the open world was made with, when it is not this app's; null otherwise. */
   olderSim: string | null;
-  /** The starting people (its place in the list) the next click on the map gives a starting place to, or null. */
-  placing: number | null;
-  setPlacing: (slot: number | null) => void;
+  /**
+   * What the next click on the map places, or null: a starting people (its place in the list), or a settlement pin
+   * with its name and year.
+   */
+  placing: Placing | null;
+  setPlacing: (what: Placing | null) => void;
   /** True while the History section is on screen, so the map marks where each people starts. */
   showStarts: boolean;
   setShowStarts: (on: boolean) => void;
@@ -96,6 +99,15 @@ export interface HistoryApi {
   /** Lock an entity's name, in every year. An empty name takes the lock off. Nothing is run again. */
   rename: (id: string, name: string) => void;
 }
+
+/** A settlement pin waiting for its place on the map. */
+export interface PinDraft {
+  kind: 'settlement';
+  name: string;
+  year: number;
+}
+/** What a click on the map places: a starting people (its slot) or a settlement pin. */
+export type Placing = number | PinDraft;
 
 const NOOP = () => undefined;
 const NO_PINS: PinStatus[] = [];
@@ -170,7 +182,7 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
   const [year, setYearState] = useState(0);
   const [playing, setPlayingState] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
-  const [placing, setPlacing] = useState<number | null>(null);
+  const [placing, setPlacing] = useState<Placing | null>(null);
   const [showStarts, setShowStarts] = useState(false);
   /** A history brought back from the shelf that the worker has not been given yet. */
   const [pending, setPending] = useState<Kept | null>(null);

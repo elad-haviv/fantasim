@@ -13,16 +13,27 @@
 .peoples .hint { margin: 4px 0 4px 30px; }
 .people-place { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 30px; font-size: 13.5px; }
 .people-place > span { flex: 1 1 130px; min-width: 0; color: var(--ink); }
-.people-place button, .quiet-btn, .pins button { min-height: 30px; font-size: 13.5px; padding: 0 10px; flex: none; }
+.people-place button, .quiet-btn, .pins button { min-height: 32px; font-size: 13.5px; padding: 0 10px; flex: none; }
 .people-place button.on, .people-place button.on:hover:not(:disabled) { background: #b4472a; border-color: #b4472a; color: #fff8ea; font-weight: 600; }
 .peoples .people-go { color: #9a2a1c; }
 .people-traits { margin: 4px 0 0 30px; }
-.pins { list-style: none; margin: 0 0 6px; padding: 0; font-size: 13.5px; line-height: 1.4; }
+.pins { list-style: none; margin: 0 0 6px; padding: 0; font-size: 16px; line-height: 1.4; }
 .pins li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
 .pins li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.pins small { display: block; color: var(--grey); font-size: 13px; }
+.pins small { display: block; color: var(--grey); font-size: 14px; }
 .pins li.broken small { color: #9a2a1c; }
 .row > .hint { margin: 0; white-space: nowrap; }
+.pin-add { margin: 4px 0 8px; }
+.pin-add-buttons { display: flex; flex-wrap: wrap; gap: 6px; }
+.pin-add-buttons button, .pin-form button { min-height: 32px; font-size: 15px; padding: 0 12px; }
+.pin-add-buttons button.on, .pin-form button.on { background: #b4472a; border-color: #b4472a; color: #fff8ea; font-weight: 600; }
+.pin-form { margin-top: 8px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 4px; }
+.pin-form .hint { font-size: 14px; }
+.pin-form .row > select, .pin-form .row > input { min-height: 32px; font-size: 16px; }
+.pin-note-label { display: block; font-size: 14.5px; color: var(--grey); margin: 4px 0 2px; }
+.pin-form textarea { width: 100%; box-sizing: border-box; font: 16px var(--serif, inherit); resize: vertical; }
+.pin-form-go { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 6px; }
+.pin-form-go .hint { flex: 1; margin: 0; }
 
 /* Rename and Lock name on an entity card. */
 .name-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }

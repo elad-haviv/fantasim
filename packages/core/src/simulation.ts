@@ -212,6 +212,16 @@ export function withAuthored(sim: SimSettings, item: Authored): SimSettings {
   return { ...sim, authored: [...rest, item] };
 }
 
+/** An authored item before it has an id. */
+export type NewAuthored = Authored extends infer A ? (A extends Authored ? Omit<A, 'id'> : never) : never;
+
+/** The settings with a new pin, lock or note, given an id of its own (`pin-N` for a pin, `lock-N` for a lock or note). */
+export function addAuthored(sim: SimSettings, item: NewAuthored): SimSettings {
+  const seen = new Set(sim.authored.map((a) => a.id));
+  const prefix = item.kind === 'settlement' || item.kind === 'protect' ? 'pin' : 'lock';
+  return withAuthored(sim, { ...item, id: takeId('', prefix, seen) } as Authored);
+}
+
 /** The settings without the authored item of this id. */
 export function withoutAuthored(sim: SimSettings, id: string): SimSettings {
   return { ...sim, authored: sim.authored.filter((a) => a.id !== id) };

@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSim, newBody, withRename, withStart } from '@fantasim/core';
-import { createHistory, runTo, viewAt, type History, type PinStatus } from '@fantasim/sim';
+import { addAuthored, cleanSim, newBody, withRename, withStart } from '@fantasim/core';
+import { createHistory, eventText, nameOf, runTo, setRenames, viewAt, type History, type PinStatus } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
 import { factsOf } from '../src/history/EntityCard';
-import { authoredText, brokenLines, canLockName, peopleFlavour, placeText } from '../src/history/peoples';
+import { authoredText, brokenLines, canLockName, lockKind, peopleFlavour, placeText, placingAfterRemove } from '../src/history/peoples';
 import { Shelf, staleReason } from '../src/history/shelf';
 import { startPoints, startRefusal } from '../src/history/starts';
 import { renameKey, simKey } from '../src/history/useHistory';
@@ -118,9 +118,39 @@ describe('pins and locks in words (#33)', () => {
       'Merrow: The starting place is under the sea; the simulator chose another.',
     ]);
   });
-  it('offers a name lock for settlements, states and people only', () => {
-    expect([h.settlements[0].id, h.states[0].id, h.people[0].id].every(canLockName)).toBe(true);
-    expect([h.cultures[0].id, h.families[0].id, h.discoveries[0].id].some(canLockName)).toBe(false);
+  it('offers a name lock for everything the history names (#33)', () => {
+    const ids = [h.settlements[0].id, h.states[0].id, h.people[0].id, h.cultures[0].id, h.faiths[0].id, h.families[0].id, h.discoveries[0].id, h.wars[0].id, h.landmarks[0].id];
+    expect(ids.every(canLockName)).toBe(true);
+    expect(ids.map(lockKind)).toEqual(['a settlement', 'a state', 'a person', 'a people', 'a faith', 'a house', 'a discovery', 'a war', 'a landmark']);
+    expect(canLockName('note-1')).toBe(false);
+    expect(authoredText({ id: 'c', kind: 'rename', target: h.faiths[0].id, name: 'The Way' }, () => null)).toBe('Name lock: a faith is always called “The Way”');
+  });
+  it('renames each of those kinds in every year and sentence, without a rerun (#33)', () => {
+    const live = structuredClone(h);
+    const ids = [live.cultures[0].id, live.faiths[0].id, live.families[0].id, live.discoveries[0].id, live.wars[0].id, live.landmarks[0].id];
+    let next = sim;
+    ids.forEach((id, k) => (next = withRename(next, id, `Zname${k}`)));
+    setRenames(live, next.authored);
+    ids.forEach((id, k) => {
+      expect(nameOf(live, id)).toBe(`Zname${k}`);
+      const ev = live.events.find((e) => e.text.includes(`[[${id}]]`));
+      if (ev) expect(eventText(live, ev)).toContain(`Zname${k}`);
+    });
+  });
+  it('adds pins and notes with ids of their own, which the simulator keeps (#33)', () => {
+    let next = addAuthored(sim, { kind: 'note', year: 120, lon: null, lat: null, text: 'A comet was seen.' });
+    const st = h.states.find((s) => s.endCause === 'conquered' && s.ended! - s.founded > 20)!;
+    next = addAuthored(next, { kind: 'protect', state: st.id, until: 600 });
+    const land = h.fields.land.findIndex((v, c) => v && h.fields.hab[c] > 0.3 && !h.settlements.some((s) => s.cell === c));
+    const v = terrain.mesh.xyz;
+    const lon = (Math.atan2(v[land * 3 + 1], v[land * 3]) * 180) / Math.PI, lat = (Math.asin(v[land * 3 + 2]) * 180) / Math.PI;
+    next = addAuthored(next, { kind: 'settlement', year: 90, lon, lat, name: 'Highgate' });
+    expect(next.authored.map((a) => a.id)).toEqual(['lock-1', 'pin-2', 'pin-3']);
+    expect(cleanSim(next)).toEqual(next);
+    const run = runTo(createHistory(terrain, cleanSim(next)), terrain, 600);
+    expect(run.pins.filter((p) => p.kind !== 'people').map((p) => [p.id, p.status])).toEqual([['pin-2', 'honoured'], ['pin-3', 'honoured']]);
+    expect(run.events.some((e) => e.authored === 'lock-1' && e.year === 120 && eventText(run, e) === 'A comet was seen.')).toBe(true);
+    expect(nameOf(run, run.pins.find((p) => p.id === 'pin-3')!.entity!)).toBe('Highgate');
   });
 });
 
@@ -198,5 +228,33 @@ describe('a life in the Narrative (#37, #38, #39)', () => {
     walk(dynastyTree(h, p.family, y, y).root!);
     const kin = kinAround(h, p.id, y, y);
     for (const c of [kin.father, kin.mother, ...kin.siblings, ...kin.spouses, ...kin.children]) if (c) expect(c.died === null || c.died <= y).toBe(true);
+  });
+});
+
+describe('removing a starting people while one is placed (#71)', () => {
+  it('stops placing the removed one and follows one further down', () => {
+    expect(placingAfterRemove(2, 2)).toBeNull();
+    expect(placingAfterRemove(2, 0)).toBe(1);
+    expect(placingAfterRemove(0, 2)).toBe(0);
+    expect(placingAfterRemove(null, 1)).toBeNull();
+    const pin = { kind: 'settlement' as const, name: '', year: 5 };
+    expect(placingAfterRemove(pin, 0)).toBe(pin);
+  });
+});
+
+describe('the map card links the states at war (#74)', () => {
+  it('makes each enemy a link', () => {
+    let found = 0;
+    for (const w of h.wars) {
+      if (found) break;
+      const view = viewAt(h, w.start);
+      const st = view.states.find((s) => s.atWar.length > 0);
+      if (!st) continue;
+      found++;
+      const row = factsOf(h, view, st.id)!.rows.find((r) => r[0] === 'At war with')!;
+      expect(row[3]!.names.map((x) => x.id)).toEqual(st.atWar);
+      expect(row[3]!.names.map((x) => x.text).join(', ')).toBe(row[1]);
+    }
+    expect(found).toBe(1);
   });
 });

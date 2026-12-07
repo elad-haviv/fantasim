@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld, simulatorChanged, cleanSim, simOf, startsOf, withSim, withStart,
+  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld, simulatorChanged, addAuthored, cleanSim, simOf, startsOf, withSim, withStart,
   packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
 } from '@fantasim/core';
 import type { MapStyle, Overlay as RenderOverlay, Projection, View } from '@fantasim/render';
@@ -486,9 +486,20 @@ export function App() {
   // Where the starting peoples begin, marked on the map while the History section is open or one is being placed.
   const placeStart = useCallback(
     (lon: number, lat: number, cell: number) => {
-      const slot = H.placing, T = H.terrain ?? terrain;
-      if (slot === null || !T) return;
+      const what = H.placing, T = H.terrain ?? terrain;
+      if (what === null || !T) return;
       const sim = cleanSim(simOf(body), body.seed);
+      if (typeof what !== 'number') {
+        // A settlement pin: it stands on the spot clicked, from its year on.
+        if (cell < 0 || cell >= T.mesh.n) return say('That spot is off the planet.', true);
+        if (!(T.elev[cell] > 0)) return say('That spot is under the sea. A settlement has to stand on land.', true);
+        changeBody(withSim(body, cleanSim(addAuthored(sim, { kind: 'settlement', year: what.year, lon, lat, name: what.name }), body.seed)));
+        H.setPlacing(null);
+        return say(`${what.name ? `“${what.name}”` : 'A settlement'} will stand here from year ${what.year}. Run history again to see it.`);
+      }
+      const slot = what;
+      // The people may have been removed since placing began.
+      if (slot >= startsOf(sim).length) return H.setPlacing(null);
       const refuse = startRefusal(T, cell, startsOf(sim), slot);
       if (refuse) return say(refuse, true);
       changeBody(withSim(body, cleanSim(withStart(sim, slot, { lon, lat }), body.seed)));
@@ -497,6 +508,11 @@ export function App() {
     },
     [H, terrain, body, changeBody, say],
   );
+  // Placing belongs to the map: in another workspace it stops, so it holds no keys or clicks there.
+  const { setPlacing: setPlacingNow } = H;
+  useEffect(() => {
+    if (prefs.workspace !== 'map') setPlacingNow(null);
+  }, [prefs.workspace, setPlacingNow]);
   const showStarts = (H.showStarts && prefs.panel && prefs.side === 'body' && universeNode === null) || H.placing !== null;
   const mapStarts = useMemo<MapStarts | null>(
     () => (showStarts ? { points: startPoints(cleanSim(simOf(body), body.seed), H.status === 'ready' ? H.history : null, H.placing), placing: H.placing !== null, onPlace: placeStart } : null),

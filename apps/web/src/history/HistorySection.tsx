@@ -1,12 +1,12 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
-  NOTABLE_LIMITS, RULES_DEFAULT, SIM_LIMITS, addStart, cleanSim, rerollSeed, simOf, startsOf, withSim, withStart, withoutAuthored, withoutStart,
+  NOTABLE_LIMITS, RULES_DEFAULT, SIM_LIMITS, addAuthored, addStart, cleanSim, rerollSeed, simOf, startsOf, withSim, withStart, withoutAuthored, withoutStart,
   type Body, type PeopleDef, type SimRules, type SimSettings,
 } from '@fantasim/core';
 import { nameOf } from '@fantasim/sim';
 import { Check, Section, Slider, WholeNumberInput } from '../panels/controls';
 import './history.css';
-import { authoredText, brokenLines, peopleFlavour, placeText } from './peoples';
+import { authoredText, brokenLines, peopleFlavour, placeText, placingAfterRemove } from './peoples';
 import { useHistory } from './useHistory';
 
 const RULES: { key: keyof SimRules; label: string; hint: string }[] = [
@@ -18,11 +18,13 @@ const RULES: { key: keyof SimRules; label: string; hint: string }[] = [
   { key: 'breakaways', label: 'Breakaways', hint: 'States split, lose provinces and collapse' },
 ];
 
-/** A name you type: yours while you type, taken when you leave the field or press Enter. */
+/** A name you type: yours while you type, taken when you leave the field or press Enter. Esc puts it back and leaves the box. */
 function NameField(props: { value: string; placeholder: string; label: string; onChange: (v: string) => void }) {
   const [text, setText] = useState<string | null>(null);
+  const dropped = useRef(false);
   const commit = () => {
-    if (text !== null && text.trim() !== props.value) props.onChange(text.trim());
+    if (!dropped.current && text !== null && text.trim() !== props.value) props.onChange(text.trim());
+    dropped.current = false;
     setText(null);
   };
   return (
@@ -37,13 +39,18 @@ function NameField(props: { value: string; placeholder: string; label: string; o
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur();
         else if (e.key === 'Escape') {
-          setText(null);
+          // The typing is dropped, and the focus leaves the box so the app's keys work again.
           e.stopPropagation();
+          dropped.current = true;
+          e.currentTarget.blur();
         }
       }}
     />
   );
 }
+
+/** Adding a pin or a note by hand: which form is open. */
+type PinForm = 'settlement' | 'protect' | 'note' | null;
 
 /** The history settings of a body, in the Planet panel. They are part of the world file; the history itself is worked out again from them. */
 export function HistorySection({ body, advanced, onChange }: { body: Body; advanced: boolean; onChange: (body: Body, tag?: string) => void }) {
@@ -152,7 +159,12 @@ export function HistorySection({ body, advanced, onChange }: { body: Body; advan
                   placeholder={made ? `${cap(made)} (named by the simulator)` : 'Named by the simulator'}
                   onChange={(name) => put(withStart(sim, slot, { name }), '')}
                 />
-                <button type="button" className="quiet-btn" onClick={() => put(withoutStart(sim, slot), '')} title={`Remove ${p.name || `people ${slot + 1}`}`} aria-label={`Remove ${p.name || `people ${slot + 1}`}`}>
+                <button type="button" className="quiet-btn" onClick={() => {
+                    // Placing stops if it was this people, and follows a people further down to its new place.
+                    const after = placingAfterRemove(H.placing, slot);
+                    if (after !== H.placing) H.setPlacing(after);
+                    put(withoutStart(sim, slot), '');
+                  }} title={`Remove ${p.name || `people ${slot + 1}`}`} aria-label={`Remove ${p.name || `people ${slot + 1}`}`}>
                   Remove
                 </button>
               </div>
@@ -233,8 +245,10 @@ export function HistorySection({ body, advanced, onChange }: { body: Body; advan
           <h3 className="sub-head">
             Pins and locks <span className="count">{sim.authored.length}</span>
           </h3>
+          <p className="hint">To lock a name, open anything named in the history and choose Rename or Lock name.</p>
+          <AddPins sim={sim} onAdd={(next) => put(next, '')} />
           {sim.authored.length === 0 ? (
-            <p className="hint">None yet. To lock a name, open a settlement, a state or a person and choose Rename or Lock name.</p>
+            <p className="hint">None yet.</p>
           ) : (
             <ul className="pins">
               {sim.authored.map((a) => {
@@ -257,5 +271,160 @@ export function HistorySection({ body, advanced, onChange }: { body: Body; advan
         </>
       )}
     </Section>
+  );
+}
+
+/**
+ * The three things you can add to a history by hand: a settlement that stands at a spot from a year on (placed by
+ * clicking the map), a state that is not conquered before a year, and a line of your own in the chronicle.
+ */
+function AddPins({ sim, onAdd }: { sim: SimSettings; onAdd: (next: SimSettings) => void }) {
+  const H = useHistory();
+  const [form, setForm] = useState<PinForm>(null);
+  const history = H.history ?? H.kept;
+  const shown = H.status === 'ready' && H.span ? H.year : sim.startYear;
+  const [name, setName] = useState('');
+  const [year, setYear] = useState(shown);
+  const [state, setState] = useState('');
+  const [until, setUntil] = useState(sim.runTo);
+  const [note, setNote] = useState('');
+  const open = (f: PinForm) => {
+    if (H.placing !== null && typeof H.placing !== 'number') H.setPlacing(null);
+    setForm(form === f ? null : f);
+    setYear(shown);
+    setUntil(sim.runTo);
+    setName('');
+    setNote('');
+  };
+  // The settlement form closes once its pin has been placed (or placing was let go).
+  const pinPlacing = H.placing !== null && typeof H.placing !== 'number';
+  const wasPlacing = useRef(false);
+  useEffect(() => {
+    if (wasPlacing.current && !pinPlacing) setForm(null);
+    wasPlacing.current = pinPlacing;
+  }, [pinPlacing]);
+  const states = history
+    ? history.states
+        .map((st) => ({ id: st.id, label: `${nameOf(history, st.id)}, from year ${st.founded}` }))
+        .sort((a, b) => a.label.localeCompare(b.label))
+    : [];
+  const Y = SIM_LIMITS.years;
+  return (
+    <div className="pin-add">
+      <div className="pin-add-buttons" role="group" aria-label="Add a pin or a note">
+        <button type="button" aria-pressed={form === 'settlement'} className={form === 'settlement' ? 'on' : ''} onClick={() => open('settlement')}>
+          Settlement pin
+        </button>
+        <button type="button" aria-pressed={form === 'protect'} className={form === 'protect' ? 'on' : ''} onClick={() => open('protect')}>
+          Protect a state
+        </button>
+        <button type="button" aria-pressed={form === 'note'} className={form === 'note' ? 'on' : ''} onClick={() => open('note')}>
+          Chronicle note
+        </button>
+      </div>
+      {form === 'settlement' && (
+        <div className="pin-form">
+          <p className="hint">A settlement that stands at a spot you choose, from a year on.</p>
+          <div className="row">
+            <label htmlFor="pin-name">Name</label>
+            <input id="pin-name" type="text" value={name} maxLength={SIM_LIMITS.name} placeholder="Named by the simulator" onChange={(e) => setName(e.target.value)} />
+          </div>
+          <div className="row">
+            <label htmlFor="pin-year">From year</label>
+            <WholeNumberInput id="pin-year" value={year} min={-Y} max={Y} onChange={setYear} />
+            <span />
+          </div>
+          <div className="pin-form-go">
+            {pinPlacing ? (
+              <>
+                <span className="hint people-go" role="status">Click a spot of land on the map. Esc cancels.</span>
+                <button type="button" className="on" onClick={() => H.setPlacing(null)}>
+                  Cancel
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                className="primary"
+                disabled={!H.canRun}
+                onClick={() => H.setPlacing({ kind: 'settlement', name: name.trim(), year })}
+                title={H.canRun ? 'Click the map to choose where it stands' : 'The planet’s cells are still being built'}
+              >
+                Place on map
+              </button>
+            )}
+          </div>
+        </div>
+      )}
+      {form === 'protect' && (
+        <div className="pin-form">
+          <p className="hint">A state that no one conquers before a year.</p>
+          {states.length === 0 ? (
+            <p className="hint">Run history first. Then you can choose one of its states.</p>
+          ) : (
+            <>
+              <div className="row">
+                <label htmlFor="pin-state">State</label>
+                <select id="pin-state" value={state} onChange={(e) => setState(e.target.value)}>
+                  <option value="">Choose a state</option>
+                  {states.map((st) => (
+                    <option key={st.id} value={st.id}>
+                      {st.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="row">
+                <label htmlFor="pin-until">Until year</label>
+                <WholeNumberInput id="pin-until" value={until} min={-Y} max={Y} onChange={setUntil} />
+                <span />
+              </div>
+              <div className="pin-form-go">
+                <button
+                  type="button"
+                  className="primary"
+                  disabled={!state}
+                  onClick={() => {
+                    onAdd(addAuthored(sim, { kind: 'protect', state, until }));
+                    setForm(null);
+                    setState('');
+                  }}
+                >
+                  Add protection
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+      {form === 'note' && (
+        <div className="pin-form">
+          <p className="hint">A line of your own in the chronicle.</p>
+          <div className="row">
+            <label htmlFor="pin-note-year">Year</label>
+            <WholeNumberInput id="pin-note-year" value={year} min={-Y} max={Y} onChange={setYear} />
+            <span />
+          </div>
+          <label className="pin-note-label" htmlFor="pin-note">
+            What happened
+          </label>
+          <textarea id="pin-note" rows={3} value={note} maxLength={SIM_LIMITS.note} placeholder="A comet was seen for forty nights." onChange={(e) => setNote(e.target.value)} />
+          <div className="pin-form-go">
+            <button
+              type="button"
+              className="primary"
+              disabled={!note.trim()}
+              onClick={() => {
+                onAdd(addAuthored(sim, { kind: 'note', year, lon: null, lat: null, text: note.trim() }));
+                setForm(null);
+                setNote('');
+              }}
+            >
+              Add note
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
   );
 }
