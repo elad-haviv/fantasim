@@ -214,7 +214,7 @@ describe('sky and climate', () => {
     const b = newBody('Great desert', 5);
     expect(b.tilt).toBe(0.4);
     expect(sunWarmth(1)).toBe(0);
-    expect(climateInputs(b)).toEqual({ tilt: 0.4, temp: b.temp });
+    expect(climateInputs(b)).toEqual({ tilt: 0.4, temp: b.temp, flat: 0, bands: 6, dry: 0, swing: 0, harsh: 0 });
     expect(packStack(b).temp).toBe(b.temp);
     expect(packStack(b).tilt).toBe(0.4);
   });

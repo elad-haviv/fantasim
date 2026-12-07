@@ -6,6 +6,7 @@
  *
  * Positions are longitude and latitude in degrees: east and north are positive.
  */
+import { clipText } from './world';
 
 export const MARKER_ICONS = [
   'pin', 'town', 'castle', 'tower', 'temple', 'camp', 'ruin', 'cave', 'mountain', 'tree', 'ship', 'battle', 'skull', 'star',
@@ -164,7 +165,15 @@ const fin = (v: unknown, def: number, lo: number, hi: number): number => {
   const n = typeof v === 'number' && Number.isFinite(v) ? v : def;
   return n < lo ? lo : n > hi ? hi : n;
 };
-const text = (v: unknown, max: number, def = ''): string => (typeof v === 'string' ? v.slice(0, max) : def);
+// Cut by whole characters: a plain slice can leave half of an emoji or a letter without its marks.
+const text = (v: unknown, max: number, def = ''): string => (typeof v === 'string' ? (v.length > max ? clipText(v, max) : v) : def);
+/** What `cleanAnnotations` had to leave out because a list was over its limit: how many lists of each kind were cut. */
+export interface AnnotationCuts {
+  groups: number;
+  items: number;
+  points: number;
+  tags: number;
+}
 const oneOf = <T extends string>(v: unknown, all: readonly T[], def: T): T =>
   typeof v === 'string' && (all as readonly string[]).includes(v) ? (v as T) : def;
 
@@ -187,35 +196,41 @@ export function cleanColour(v: unknown, def: string): string {
 }
 
 /** Tags from a list or from text with commas: trimmed, no empties, no repeats (whatever the case), within the limits. */
-export function cleanTags(v: unknown): string[] {
+export function cleanTags(v: unknown, cut?: AnnotationCuts): string[] {
   const raw = typeof v === 'string' ? v.split(',') : Array.isArray(v) ? v : [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const t of raw) {
     if (typeof t !== 'string') continue;
-    const tag = t.trim().replace(/\s+/g, ' ').slice(0, ANNOTATION_LIMITS.tag).trim();
+    const tag = clipText(t.trim().replace(/\s+/g, ' '), ANNOTATION_LIMITS.tag).trim();
     const key = tag.toLowerCase();
     if (!tag || seen.has(key)) continue;
+    if (out.length >= ANNOTATION_LIMITS.tags) {
+      if (cut) cut.tags++;
+      break;
+    }
     seen.add(key);
     out.push(tag);
-    if (out.length >= ANNOTATION_LIMITS.tags) break;
   }
   return out;
 }
 
-function cleanPoints(v: unknown): LonLat[] {
+function cleanPoints(v: unknown, cut?: AnnotationCuts): LonLat[] {
   const out: LonLat[] = [];
   for (const p of Array.isArray(v) ? v : []) {
     if (!Array.isArray(p) || typeof p[0] !== 'number' || typeof p[1] !== 'number') continue;
     if (!Number.isFinite(p[0]) || !Number.isFinite(p[1])) continue;
+    if (out.length >= ANNOTATION_LIMITS.points) {
+      if (cut) cut.points++;
+      break;
+    }
     out.push([wrapLon(p[0]), cleanLat(p[1])]);
-    if (out.length >= ANNOTATION_LIMITS.points) break;
   }
   return out;
 }
 
 /** One mark made safe, or null when it cannot be kept (unknown kind, or too few corners). `id` and `group` are checked by the caller. */
-function cleanItem(raw: unknown): Annotation | null {
+function cleanItem(raw: unknown, cut?: AnnotationCuts): Annotation | null {
   if (!raw || typeof raw !== 'object') return null;
   const r = raw as Record<string, unknown>;
   const L = ANNOTATION_LIMITS;
@@ -229,7 +244,7 @@ function cleanItem(raw: unknown): Annotation | null {
       return {
         ...base, kind: 'marker', name: text(r.name, L.name), lon: cleanLon(r.lon), lat: cleanLat(r.lat),
         icon: oneOf(r.icon, MARKER_ICONS, D.marker.icon), colour: cleanColour(r.colour, D.marker.colour),
-        note: text(r.note, L.note), tags: cleanTags(r.tags),
+        note: text(r.note, L.note), tags: cleanTags(r.tags, cut),
       };
     case 'label':
       return {
@@ -238,20 +253,20 @@ function cleanItem(raw: unknown): Annotation | null {
         style: oneOf(r.style, LABEL_STYLES, D.label.style),
       };
     case 'path': {
-      const points = cleanPoints(r.points);
+      const points = cleanPoints(r.points, cut);
       if (points.length < minPoints('path')) return null;
       return {
         ...base, kind: 'path', name: text(r.name, L.name), points, colour: cleanColour(r.colour, D.path.colour),
         width: fin(r.width, D.path.width, L.width[0], L.width[1]), style: oneOf(r.style, PATH_STYLES, D.path.style),
-        note: text(r.note, L.note), tags: cleanTags(r.tags),
+        note: text(r.note, L.note), tags: cleanTags(r.tags, cut),
       };
     }
     case 'zone': {
-      const points = cleanPoints(r.points);
+      const points = cleanPoints(r.points, cut);
       if (points.length < minPoints('zone')) return null;
       return {
         ...base, kind: 'zone', name: text(r.name, L.name), points, colour: cleanColour(r.colour, D.zone.colour),
-        fill: fin(r.fill, D.zone.fill, L.fill[0], L.fill[1]), note: text(r.note, L.note), tags: cleanTags(r.tags),
+        fill: fin(r.fill, D.zone.fill, L.fill[0], L.fill[1]), note: text(r.note, L.note), tags: cleanTags(r.tags, cut),
       };
     }
     default:
@@ -263,7 +278,7 @@ function cleanItem(raw: unknown): Annotation | null {
  * Marks read from a file, made safe: counts are capped, coordinates, numbers, text and colours are checked, ids are
  * made unique, the default group is put back if it is missing and a mark in an unknown group moves to the default one.
  */
-export function cleanAnnotations(raw: unknown): Annotations {
+export function cleanAnnotations(raw: unknown, cut?: AnnotationCuts): Annotations {
   const r = (raw && typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
   const groups: AnnotationGroup[] = [];
   const groupIds = new Set<string>();
@@ -272,10 +287,13 @@ export function cleanAnnotations(raw: unknown): Annotations {
     const q = g as Record<string, unknown>;
     const id = text(q.id, 80);
     if (!id || groupIds.has(id)) continue;
+    if (groups.length >= ANNOTATION_LIMITS.groups) {
+      if (cut) cut.groups++;
+      break;
+    }
     groupIds.add(id);
     const name = text(q.name, ANNOTATION_LIMITS.name).trim();
     groups.push({ id, name: name || (id === DEFAULT_GROUP ? DEFAULT_GROUP_NAME : 'Group'), hidden: q.hidden === true });
-    if (groups.length >= ANNOTATION_LIMITS.groups) break;
   }
   if (!groupIds.has(DEFAULT_GROUP)) {
     // Room is made for the default group, which the rest of the app counts on.
@@ -286,9 +304,12 @@ export function cleanAnnotations(raw: unknown): Annotations {
   const items: Annotation[] = [];
   const ids = new Set<string>();
   for (const it of Array.isArray(r.items) ? r.items : []) {
-    if (items.length >= ANNOTATION_LIMITS.items) break;
-    const item = cleanItem(it);
+    const item = cleanItem(it, cut);
     if (!item) continue;
+    if (items.length >= ANNOTATION_LIMITS.items) {
+      if (cut) cut.items++;
+      break;
+    }
     if (!groupIds.has(item.group)) item.group = DEFAULT_GROUP;
     if (!item.id || ids.has(item.id)) item.id = nextId(ids, 'mark');
     ids.add(item.id);

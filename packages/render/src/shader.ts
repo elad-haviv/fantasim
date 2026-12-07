@@ -20,7 +20,7 @@ precision highp float;precision highp int;
 #define PI 3.14159265
 const int ML=${MAX_LAYERS};const float BEND=${DISTORT_REACH.toFixed(4)};
 uniform vec2 uCenter;uniform float uK;uniform int uMode,uProj,uOv,uN,uSolo,uGrat,uCont,uHQ,uStyle,uCloud,uOne;uniform mat3 uRot;
-uniform vec4 uA[ML],uB[ML],uC[ML],uD[ML],uE[ML],uK1[ML],uK2[ML],uK3[ML];uniform int uNC;uniform sampler2D uImg0,uImg1,uImg2,uImg3;uniform float uSeed,uSea,uCurve,uTemp,uWet,uTilt,uOvA;uniform vec2 uRB;
+uniform vec4 uA[ML],uB[ML],uC[ML],uD[ML],uE[ML],uK1[ML],uK2[ML],uK3[ML];uniform int uNC;uniform sampler2D uImg0,uImg1,uImg2,uImg3;uniform float uSeed,uSea,uCurve,uTemp,uWet,uTilt,uOvA,uSw;uniform vec4 uCl;uniform int uPre;uniform vec2 uRB;
 uniform sampler2D uCell,uIds,uData;uniform vec3 uPal[16];
 out vec4 o;
 uint h3(ivec3 p,uint s){uint h=uint(p.x)*0x8da6b343u^uint(p.y)*0xd8163841u^uint(p.z)*0xcb1ab31fu^(s*0x9e3779b9u);h^=h>>15;h*=0x2c1b3c6du;h^=h>>12;h*=0x297a2d39u;h^=h>>15;return h;}
@@ -53,7 +53,8 @@ float layerV(int i,vec3 p,float px){int t=int(uA[i].x);float v=0.;
  else if(t==7)v=1.;
  else if(t==8){float a=2.*asin(min(1.,.5*length(p-uE[i].xyz)));v=1.-2.*smoothstep(0.,1.,a/max(uE[i].w,.01));}
  else if(t==9)v=dot(p,uE[i].xyz);
- else v=img(int(uD[i].w),p).r*2.-1.;
+ // a height image, or (11) the brightness of a colour layer's picture, which only a mask reads
+ else{vec4 c=img(int(uD[i].w),p);v=(t==10?c.r:dot(c.rgb,vec3(.299,.587,.114))*c.a)*2.-1.;}
  return clamp((v+uC[i].w)*uC[i].z,-1.,1.);}
 // Every reading of a layer's pattern that one step of the stack needs, taken in one loop so the shader holds the
 // pattern code once: Direct3D compiles each use of a function as a fresh copy, and many copies took minutes to build.
@@ -90,8 +91,11 @@ vec4 cdat(vec3 v,vec2 w){v=normalize(v);vec2 uv=vec2(atan(v.y,v.x)/(2.*PI)+.5,.5
  vec4 c=texelFetch(uIds,ivec2(min(int(fract(uv.x)*float(sz.x)),sz.x-1),clamp(int(uv.y*float(sz.y)),0,sz.y-1)),0);
  int id=int(c.r*255.+.5)+int(c.g*255.+.5)*256+int(c.b*255.+.5)*65536;return texelFetch(uData,ivec2(id&255,id>>8),0);}
 float elev(float h){float c=h-uSea;return c>0.?pow(clamp(c/max(1.-uSea,.02),0.,1.),uCurve):c/max(uSea,.05);}
-float tempF(vec3 p,float e){return clamp(1.03-pow(abs(p.z),1.3)*(1.3-uTilt*.45)-max(e,0.)*.55+uTemp+gn(p*3.+9.,91u)*.07,0.,1.);}
-float moistF(vec3 p,float px){float n=fb(p*2.3+5.,5,.5,2.,uint(uSeed)+77u,2.3*px,1)*1.6*.5+.5;float lat=asin(clamp(p.z,-1.,1.));float band=.5+.4*cos(lat*6.);return clamp(mix(n,band,.4)+uWet,0.,1.);}
+// uCl: x more softening of the fall towards the poles (tilts past 60 degrees), y the belts of rain, z the drying of the
+// high inland (long days), w the cost of long seasons away from the equator. uSw: the cost of long days and nights.
+// At 0, 6, 0, 0 and 0 the climate is what it was before these were read.
+float tempF(vec3 p,float e){return clamp(1.03-pow(abs(p.z),1.3)*(1.3-uTilt*.45-uCl.x)-max(e,0.)*.55+uTemp+gn(p*3.+9.,91u)*.07-(uCl.w*smoothstep(.25,.85,abs(p.z))+uSw)*mix(.35,1.,smoothstep(-.05,.15,e)),0.,1.);}
+float moistF(vec3 p,float px,float e){float n=fb(p*2.3+5.,5,.5,2.,uint(uSeed)+77u,2.3*px,1)*1.6*.5+.5;float lat=asin(clamp(p.z,-1.,1.));float band=.5+.4*cos(lat*uCl.y);return clamp(mix(n,band,.4)+uWet-uCl.z*smoothstep(0.,.3,e),0.,1.);}
 // Land colour from climate. sat picks the satellite palette over the parchment one.
 vec3 biome(float t,float m,float e,bool sat){
  vec3 tundra=vec3(.82,.80,.68),taiga=vec3(.64,.70,.56),forest=vec3(.67,.74,.52),grass=vec3(.82,.82,.57),desert=vec3(.91,.80,.57),savanna=vec3(.86,.78,.50),jungle=vec3(.52,.68,.46),rock=vec3(.74,.67,.57),snow=vec3(.96,.95,.92);
@@ -152,21 +156,23 @@ void main(){
  // The height never passes 1, so a sea level of 1 covers everything, grain and all.
  vec3 ddx=dFdx(p),ddy=dFdy(p),hs=vec3(0.);bool plain=uMode==2&&int(uD[uSolo].x)!=2;
  int nH=plain?0:(uHQ==1&&uMode!=2?3:1),xk=uMode==2?2:(uNC>0?1:0);
- float h=.5,c=0.,e=0.,t=0.,m=0.,pat=0.;vec4 pc0=vec4(0.),pc1=vec4(0.),pc2=vec4(0.),pc3=vec4(0.),pc4=vec4(0.),pc5=vec4(0.),pc6=vec4(0.),pc7=vec4(0.),pc8=vec4(0.),pc9=vec4(0.),pc10=vec4(0.),pc11=vec4(0.);
- for(int k=0;k<=nH;k++){bool last=k==nH,solo=last&&xk==2;vec3 pk=last?p:(k==1?p+ddx:k==2?p+ddy:p);
-  if(last){h=hs.x;c=h-uSea;e=elev(h);t=tempF(p,e);m=moistF(p,px);}
+ // One more pass comes first when a distorter has the mask "Inland only" (uPre): the height without those distorters,
+ // which is the land their masks read (hb) in every later pass, so they bend the height and the colours alike.
+ float h=.5,c=0.,e=0.,t=0.,m=0.,pat=0.,hb=.5;int k0=plain?0:-uPre;vec4 pc0=vec4(0.),pc1=vec4(0.),pc2=vec4(0.),pc3=vec4(0.),pc4=vec4(0.),pc5=vec4(0.),pc6=vec4(0.),pc7=vec4(0.),pc8=vec4(0.),pc9=vec4(0.),pc10=vec4(0.),pc11=vec4(0.);
+ for(int k=k0;k<=nH;k++){bool last=k==nH,solo=last&&xk==2,pre=k<0;vec3 pk=last?p:(k==1?p+ddx:k==2?p+ddy:p);
+  if(last){h=hs.x;c=h-uSea;e=elev(h);t=tempF(p,e);m=moistF(p,px,e);}
   float hc=.5,any=0.;vec3 q=pk,ob=vec3(0.);bool once=false;
   int i0=solo?uSolo:0,i1=solo?uSolo+1:((last&&xk==0)?0:uN);
   for(int i=i0;i<i1;i++){vec3 r=q;if(once){r=normalize(q+ob);once=false;}
    int role=int(uD[i].x);float op=uA[i].z;
-   if(!solo){if(last?role==0:role==2)continue;if(op<=0.)continue;}
-   vec4 pr=probe(i,r,last?h:hc,px,role==1&&!solo,solo||!last||role==1||int(uK1[i].w)==1);
+   if(!solo){if(last?role==0:role==2)continue;if(op<=0.)continue;if(pre&&role==1&&int(uC[i].y)==3)continue;}
+   vec4 pr=probe(i,r,role==1?hb:(last?h:hc),px,role==1&&!solo,solo||!last||role==1||int(uK1[i].w)==1);
    if(solo){pat=pr.w;continue;}
    op*=pr.x;
    if(role==1){vec3 d=op*BEND*pr.yzw;if((int(uD[i].z)&2)==2){ob=d;once=true;}else q=normalize(q+d);continue;}
    if(last){vec4 cv=layerC(i,r,pr.w,e,t,m);cv.a*=op;if(i==0)pc0=cv;else if(i==1)pc1=cv;else if(i==2)pc2=cv;else if(i==3)pc3=cv;else if(i==4)pc4=cv;else if(i==5)pc5=cv;else if(i==6)pc6=cv;else if(i==7)pc7=cv;else if(i==8)pc8=cv;else if(i==9)pc9=cv;else if(i==10)pc10=cv;else if(i==11)pc11=cv;}
    else{hc=blendH(int(uA[i].y),hc,pr.w,op);any=max(any,op);}}
-  if(!last){if(any>0.)hc+=min(1.,any*10.)*.022*fb(pk*40.+3.,9,.55,2.,uint(uSeed)+501u,40.*px,0);hs[k]=min(hc,1.);}}
+  if(!last){if(any>0.)hc+=min(1.,any*10.)*.022*fb(pk*40.+3.,9,.55,2.,uint(uSeed)+501u,40.*px,0);if(pre)hb=min(hc,1.);else hs[k]=min(hc,1.);}}
  // The thumbnail: a layer that shapes or bends as its pattern in grey, a colour layer as its colour over a grey card.
  if(uMode==2){if(plain){o=vec4(vec3(pat*.5+.5),1.);return;}
   vec4 k=layerC(uSolo,p,pat,e,t,m);o=vec4(mix(vec3(.55),k.rgb,k.a),1.);return;}
@@ -187,7 +193,8 @@ void main(){
    // Satellite style: biome-coloured land under hill shading, sea from shallow turquoise to deep blue.
    if(land){col=biome(t,m,e,true)*(.42+.8*sh);}
    else{col=mix(vec3(.10,.36,.50),vec3(.02,.09,.22),smoothstep(0.,.45,-e));col=mix(col,vec3(.22,.55,.6),(1.-smoothstep(0.,.06,-e))*.6);
-    if(seaice)col=mix(col,vec3(.9,.93,.96),.85);}}
+    // sea ice thins out into the water over a band of temperature, whiter where it is colder: pack ice, not a painted cap
+    float si=1.-smoothstep(.035,.105,t);col=mix(col,mix(vec3(.74,.84,.90),vec3(.93,.95,.97),1.-smoothstep(.0,.06,t)),si*si*.9);}}
  else if(land){col=mix(paper,biome(t,m,e,false)*(1.+grain*.04),.62);col*=mix(1.,.5+.62*sh,.75);
    float rk=smoothstep(.5,.75,e);col=mix(col,col*(.86+.14*step(.5,fract((gl_FragCoord.x+gl_FragCoord.y)*.25))),rk*.5);}
  else{col=mix(vec3(.80,.845,.80),vec3(.69,.775,.775),smoothstep(0.,.6,-e))*(1.+grain*.045);if(seaice)col=mix(col,vec3(.95,.95,.93),.8);

@@ -135,7 +135,7 @@ export function buildTerrain(body: Body): Terrain {
     const x = xyz[i * 3], y = xyz[i * 3 + 1], z = xyz[i * 3 + 2];
     const e = elevation(P, rawHeight(P, x, y, z, spacing));
     const t = temperature(P, x, y, z, e);
-    const m = moisture(P, x, y, z, spacing);
+    const m = moisture(P, x, y, z, spacing, e);
     elev[i] = e;
     temp[i] = t;
     moist[i] = m;
