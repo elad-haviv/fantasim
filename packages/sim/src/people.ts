@@ -238,7 +238,9 @@ export function giveEpithet(x: Ctx, p: Person, year: number, deed: keyof typeof 
   p.epithetYear = year;
   rename(p, year + 1);
   const how = keyedInt(3, x.seed, 'epithet-form', p.id);
-  return how === 0 ? ` After that ${she(p)} was called ${p.given} ${e}.` : how === 1 ? ` People named ${herself(p)} ${p.given} ${e} for it.` : ` ${cap(she(p))} is remembered as ${p.given} ${e}.`;
+  // The name is written as an id, like every other name in the chronicle, so a rename lock reaches this sentence too.
+  const who = L(p.id);
+  return how === 0 ? ` After that ${she(p)} was called ${who} ${e}.` : how === 1 ? ` People named ${herself(p)} ${who} ${e} for it.` : ` ${cap(she(p))} is remembered as ${who} ${e}.`;
 }
 
 export const deed = (p: Person, key: string): number => (p.deeds[key] = (p.deeds[key] ?? 0) + 1);

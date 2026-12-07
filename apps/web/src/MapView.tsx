@@ -13,6 +13,7 @@ import { rotatePoints, setPoints } from './marks/move';
 import type { YearView } from '@fantasim/sim';
 import { DATA_W, dataHeight } from './history/cellData';
 import { EMPTY_HISTORY_SCENE, drawHistory, historyAt, type HistoryScene } from './history/drawHistory';
+import { drawStarts, type StartPoint } from './history/drawStarts';
 import type { FrameHost, FrameSpec } from './record/frame';
 
 export interface HoverInfo {
@@ -57,8 +58,18 @@ export interface MapMarks {
   onFinish: () => void;
 }
 
+/** Where the starting peoples begin, and the tool that gives one its place. */
+export interface MapStarts {
+  points: StartPoint[];
+  /** True while a click on the planet gives a people its starting place. */
+  placing: boolean;
+  onPlace: (lon: number, lat: number, cell: number) => void;
+}
+
 export interface MapProps {
   marks: MapMarks;
+  /** Null when the starting places are not on show. */
+  starts?: MapStarts | null;
   packed: PackedStack;
   layerCount: number;
   terrain: Terrain | null;
@@ -82,7 +93,10 @@ export interface MapProps {
   onRecorder?: (host: FrameHost | null) => void;
 }
 
-const PAD = { l: 16, r: 16, t: 64, b: 16 };
+// The tool strip stands at the left edge, so the whole map starts to the right of it: no part of a flat map is under it.
+const PAD = { l: 84, r: 16, t: 64, b: 16 };
+/** Where the tool strip sits over a map `h` tall (see .tools in the stylesheet), with a little room round it. */
+const TOOL_STRIP = (h: number): [number, number, number, number] => [0, h / 2 - 136, 80, h / 2 + 136];
 /** A recorded frame has no toolbar over it: the map sits in the middle. */
 const FRAME_PAD = { l: 12, r: 12, t: 12, b: 12 };
 /** The page behind the map, as the stylesheet paints it: the middle and the rim of a soft glow. */
@@ -289,7 +303,10 @@ export function MapView(props: MapProps) {
         target.width = size.width;
         target.height = size.height;
       }
-      const c = target.getContext('2d')!;
+      // The frames are read back one after another (for a GIF, every one). Asked for from the start, the canvas is kept
+      // in memory throughout; otherwise the browser moves it there part way through a clip, and text and lines are
+      // drawn a shade differently from that frame on.
+      const c = target.getContext('2d', { willReadFrequently: true })!;
       c.setTransform(1, 0, 0, 1, 0, 0);
       c.globalAlpha = 1;
       c.globalCompositeOperation = 'source-over';
@@ -329,6 +346,11 @@ export function MapView(props: MapProps) {
       },
       draw: drawFrame,
       screen: () => (el.clientWidth >= 2 && el.clientHeight >= 2 ? { width: el.clientWidth, height: el.clientHeight, dpr: Math.min(window.devicePixelRatio || 1, 2) } : null),
+      watch: (onResize) => {
+        const seen = new ResizeObserver(() => onResize());
+        seen.observe(el);
+        return () => seen.disconnect();
+      },
     };
 
     const loop = (now: number) => {
@@ -438,7 +460,7 @@ export function MapView(props: MapProps) {
       const hist = p.terrain ? p.history : null;
       places.current =
         hist && hist.places
-          ? drawHistory(ctx, F, hist.view, { zoom: p.view.zoom, style: p.style, selected: hist.selected, hover: overPlace.current, routes: hist.routes, names: true })
+          ? drawHistory(ctx, F, hist.view, { zoom: p.view.zoom, style: p.style, selected: hist.selected, hover: overPlace.current, routes: hist.routes, names: true, keepOut: [TOOL_STRIP(h)] })
           : EMPTY_HISTORY_SCENE;
       const m = p.marks;
       scene.current = drawMarks(ctx, F, {
@@ -450,6 +472,7 @@ export function MapView(props: MapProps) {
         zoom: p.view.zoom,
         style: p.style,
       });
+      if (p.starts && p.starts.points.length) drawStarts(ctx, F, p.starts.points);
     };
     raf = requestAnimationFrame(loop);
     const ro = new ResizeObserver(() => (dirty.current = true));
@@ -555,7 +578,7 @@ export function MapView(props: MapProps) {
         const m = props.marks;
         const pan: Press = { mode: 'pan', x: e.clientX, y: e.clientY, sx: x, sy: y, moved: false, onMark: false };
         press.current = pan;
-        const found = F ? markAt(x, y) : null;
+        const found = F && !props.starts?.placing ? markAt(x, y) : null;
         if (!F || !found) return;
         const tag = `mark-drag-${++dragCount}`;
         if (found.what === 'corner' && m.selected) {
@@ -618,7 +641,7 @@ export function MapView(props: MapProps) {
         const before = cursor.current;
         cursor.current = p ? xyzToLonLat(p) : null;
         if (props.marks.draft && (before || cursor.current)) dirty.current = true;
-        if (tool !== 'select') setCursor(p ? 'crosshair' : '');
+        if (tool !== 'select' || props.starts?.placing) setCursor(p ? 'crosshair' : '');
         else {
           const found = p ? markAt(x, y) : null;
           const place = p && !found ? placeUnder(x, y) : null;
@@ -650,6 +673,16 @@ export function MapView(props: MapProps) {
         // A click, not a drag.
         const m = props.marks;
         const [x, y] = local(e);
+        const starts = props.starts;
+        if (starts?.placing) {
+          // Placing a starting people: the click gives it its place and nothing else.
+          const T = props.terrain, p = unprojectXYZ(F, x, y);
+          if (T && p) {
+            const at = xyzToLonLat(p);
+            starts.onPlace(at[0], at[1], nearestCell(T.mesh, p[0], p[1], p[2], Math.min(hoverCell.current, T.mesh.n - 1)));
+          }
+          return;
+        }
         if (m.tool === 'select') {
           if (!pr.onMark && m.selected) m.onSelect(null);
           const hist = props.history, T = props.terrain;

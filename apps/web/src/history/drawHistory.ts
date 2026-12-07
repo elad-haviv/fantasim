@@ -6,7 +6,7 @@
  * as you zoom in. Names are placed the same way, a little more sparingly.
  */
 import { greatCircleLine, lonLatToXYZ, type Vec3 } from '@fantasim/core';
-import { projectXYZ, type Frame, type MapStyle } from '@fantasim/render';
+import { projectXYZ, unprojectXYZ, type Frame, type MapStyle } from '@fantasim/render';
 import type { LandmarkKind, Rank, YearView } from '@fantasim/sim';
 
 const SERIF = "'Iowan Old Style', 'Palatino Linotype', Palatino, 'Book Antiqua', Georgia, serif";
@@ -221,6 +221,8 @@ export interface HistoryDrawOptions {
   routes: boolean;
   /** Names are left out while the map is being moved quickly: placing them is the costly part. */
   names: boolean;
+  /** Parts of the picture that something else covers (the tool strip), as left, top, right, bottom: no name is written there. */
+  keepOut?: [number, number, number, number][];
 }
 
 /** Draw the year. Gives back what was drawn and where, for finding the thing under the cursor. */
@@ -272,6 +274,15 @@ export function drawHistory(ctx: CanvasRenderingContext2D, F: Frame, view: YearV
     for (const q of boxes) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) return false;
     return true;
   };
+  // A name stays on the planet: every part of its box lies inside the map's outline (the globe's limb, the curved
+  // sides of Mollweide and Equal Earth), with a little room to spare, and clear of what covers the map.
+  const onMap = (x: number, y: number) => unprojectXYZ(F, x, y) !== null;
+  const inside = (b: [number, number, number, number]) => {
+    const l = b[0] - 3, r = b[2] + 3, t = b[1] - 2, bt = b[3] + 2, mx = (l + r) / 2;
+    if (!(onMap(l, t) && onMap(r, t) && onMap(l, bt) && onMap(r, bt) && onMap(mx, t) && onMap(mx, bt))) return false;
+    for (const q of o.keepOut ?? []) if (b[0] < q[2] && b[2] > q[0] && b[1] < q[3] && b[3] > q[1]) return false;
+    return true;
+  };
   ctx.textBaseline = 'middle';
   const late: { it: Item; x: number; y: number }[] = [];
   const place = (it: Item, x: number, y: number, force: boolean) => {
@@ -287,10 +298,16 @@ export function drawHistory(ctx: CanvasRenderingContext2D, F: Frame, view: YearV
       // To the right of the symbol; to the left when that is taken; an area's name sits on its middle.
       // The symbol keeps a box of its own (six pixels each way), so the name starts clear of it.
       const g = Math.max(r, 5) + 5;
-      const tries: [number, number][] = area ? [[x - w / 2, y]] : [[x + g, y], [x - g - w, y], [x - w / 2, y - g - px * 0.45], [x - w / 2, y + g + px * 0.45]];
-      for (const [tx, ty] of tries) {
-        const b: [number, number, number, number] = [tx - 3, ty - px * 0.62, tx + w + 3, ty + px * 0.62];
-        if (!force && (!free(b) || b[0] < 2 || b[2] > F.w - 2)) continue;
+      // An area whose middle is near the edge of the map has its name moved in, sideways first, until it fits.
+      const tries: [number, number][] = area
+        ? [[x - w / 2, y], [x - w * 0.25, y], [x - w * 0.75, y], [x, y], [x - w, y], [x - w / 2, y - px * 1.6], [x - w / 2, y + px * 1.6]]
+        : [[x + g, y], [x - g - w, y], [x - w / 2, y - g - px * 0.45], [x - w / 2, y + g + px * 0.45]];
+      const boxOf = (tx: number, ty: number): [number, number, number, number] => [tx - 3, ty - px * 0.62, tx + w + 3, ty + px * 0.62];
+      // The selected thing, and the one under the cursor, are named whatever is in the way: where the name fits on the map if anywhere.
+      const forced = force ? (tries.find(([tx, ty]) => inside(boxOf(tx, ty))) ?? tries[0]) : null;
+      for (const [tx, ty] of forced ? [forced] : tries) {
+        const b = boxOf(tx, ty);
+        if (!force && (!free(b) || b[0] < 2 || b[2] > F.w - 2 || !inside(b))) continue;
         if (force) {
           // Over whatever is already written there, on a plate of its own.
           ctx.fillStyle = k.paper;

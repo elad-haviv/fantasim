@@ -30,5 +30,5 @@ export function terrainKey(P: PackedStack, cells: number): string {
       layers.push([P.d[i * 4] | 0, P.a[i * 4 + 1], P.a[i * 4 + 2], P.c[i * 4 + 1], P.d[i * 4 + 1], (P.d[i * 4 + 2] | 0) & 3, pattern(i)]);
     } else layers.push(lends[i] ? pattern(i) : 0);
   }
-  return JSON.stringify([cells, P.seed, P.sea, P.curve, P.temp, P.wet, P.tilt, layers]);
+  return JSON.stringify([cells, P.seed, P.sea, P.curve, P.temp, P.wet, P.tilt, P.flat, P.bands, P.dry, P.swing, P.harsh, P.pre, layers]);
 }

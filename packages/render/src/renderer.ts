@@ -188,6 +188,9 @@ export class MapRenderer {
     gl.uniform1f(this.u('uTemp'), P.temp);
     gl.uniform1f(this.u('uWet'), P.wet);
     gl.uniform1f(this.u('uTilt'), P.tilt);
+    gl.uniform4f(this.u('uCl'), P.flat, P.bands, P.dry, P.harsh);
+    gl.uniform1f(this.u('uSw'), P.swing);
+    gl.uniform1i(this.u('uPre'), P.pre);
   }
 
   /** Put each picture the layers use into its texture. Only pictures that changed are sent again. */

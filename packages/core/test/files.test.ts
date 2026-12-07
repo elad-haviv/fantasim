@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest';
 import {
   APP_VERSION, FORMAT_VERSION, MAX_LAYERS, MAX_NAME, MAX_SEA, WorldFileError, addPortal, cleanName, clipText, currentBody,
   fileNameFor, newWorld, parseWorld, readWorld, renameNode, serializeWorld,
+  ANNOTATION_LIMITS, LIMITS, RESERVED_ID, duplicateNode, findBody, greyToUrl, makeLayer, newBody, pictureCount, usedImage, withSuffix,
+  type Layer, type LayerImage,
 } from '../src';
 import rootPackage from '../../../package.json';
 import webPackage from '../../../apps/web/package.json';
@@ -142,5 +144,143 @@ describe('names', () => {
     expect(points(currentBody(renameNode(w, id, '🌍'.repeat(300))).name)).toBe(MAX_NAME);
     const plane = parseWorld(file({ formatVersion: 1, systems: [{ bodies: [{ id: 'p' }] }], planes: [{ id: 'q' }] }));
     expect(addPortal(plane, 'q', 'p', '   ').world.portals[0].name).toBe('Portal');
+  });
+});
+
+describe('pictures in the world file', () => {
+  const grey = (w: number, h: number, fill = 128): LayerImage => ({ kind: 'height', w, h, url: greyToUrl(new Uint8Array(w * h).fill(fill)) });
+  const fileOf = (stack: unknown[]) => JSON.stringify({ format: 'fantasim', formatVersion: 1, systems: [{ bodies: [{ name: 'Veseth', stack }] }] });
+  const heightMap = (image: LayerImage | null, over: Partial<Layer> = {}) => makeLayer({ name: 'Height map', type: 'image', image, ...over });
+
+  it('counts a picture once however many layers share it, before and after saving and opening', () => {
+    const image = grey(8, 4);
+    const body = { ...newBody('Continents', 1), stack: [heightMap(image), heightMap(image), heightMap(image), heightMap(image)] };
+    expect(pictureCount(body.stack)).toBe(1);
+    const world = { ...newWorld('Continents', 1) };
+    world.systems = [{ ...world.systems[0], bodies: [{ ...body, id: world.current }] }];
+    const again = parseWorld(serializeWorld(world));
+    const stack = currentBody(again).stack;
+    expect(stack.every((l) => l.image !== null)).toBe(true);
+    expect(pictureCount(stack)).toBe(1);
+    // Equal copies count once too, and the layers share one object again.
+    expect(pictureCount(stack.map((l) => ({ ...l, image: { ...l.image! } })))).toBe(1);
+    expect(new Set(stack.map((l) => l.image)).size).toBe(1);
+    expect(pictureCount([...stack, heightMap(grey(8, 4, 7))])).toBe(2);
+  });
+  it('does not count, and does not save, a picture the layer no longer uses', () => {
+    const image = grey(8, 4);
+    const colourPicture: LayerImage = { kind: 'colour', w: 2, h: 1, url: 'data:image/png;base64,iVBORw0KGgo=' };
+    const stack = [
+      heightMap(image, { type: 'fbm' }),
+      makeLayer({ role: 'colour', colourBy: 'solid', image: colourPicture }),
+      makeLayer({ role: 'colour', colourBy: 'image', image: colourPicture, name: 'Kept' }),
+    ];
+    expect(pictureCount(stack)).toBe(1);
+    expect(usedImage(stack[0])).toBeNull();
+    const world = newWorld('Continents', 1);
+    const body = currentBody(world);
+    const withMoon = { ...body, stack, moons: [{ ...newBody('Ice moon', 2), id: 'm', kind: 'moon' as const, stack: [heightMap(image, { type: 'ridged' })] }] };
+    const text = serializeWorld({ ...world, systems: [{ ...world.systems[0], bodies: [withMoon] }] });
+    expect(text.includes(image.url)).toBe(false);
+    expect(text.split(colourPicture.url).length - 1).toBe(1);
+    // The world in hand keeps it, so switching back in the same sitting still finds the picture.
+    expect(stack[0].image).toBe(image);
+    // Saving again after opening gives the same size.
+    expect(serializeWorld(parseWorld(text), new Date(0)).length).toBe(serializeWorld(parseWorld(serializeWorld(parseWorld(text))), new Date(0)).length);
+  });
+  it('turns away a height image whose bytes do not fill its size, though the text is the right length', () => {
+    // Eight characters without padding decode to six bytes, not the four of a 2 by 2 picture.
+    const six = 'data:application/octet-stream;base64,AAAAAAAA';
+    const { world, warnings } = readWorld(fileOf([{ name: 'Bad one', type: 'image', image: { kind: 'height', w: 2, h: 2, url: six } }]));
+    expect(currentBody(world).stack[0].image).toBeNull();
+    expect(warnings.join(' ')).toMatch(/picture of the layer “Bad one” could not be read/);
+    const good = readWorld(fileOf([{ type: 'image', image: grey(2, 2) }]));
+    expect(currentBody(good.world).stack[0].image).not.toBeNull();
+    expect(good.warnings).toEqual([]);
+  });
+  it('says so when a body has more different pictures than it can show', () => {
+    const stack = Array.from({ length: 6 }, (_, i) => ({ type: 'image', image: grey(2, 2, i * 20) }));
+    const { warnings } = readWorld(fileOf(stack));
+    expect(warnings.join(' ')).toMatch(/uses 6 different pictures; a body can show 4/);
+  });
+});
+
+describe('what a file is told about when it is opened', () => {
+  const body = (over: object = {}) => ({ stack: [], ...over });
+  const file = (over: object) => JSON.stringify({ format: 'fantasim', formatVersion: 1, systems: [{ bodies: [body()] }], ...over });
+  it('reports every list that was longer than the app keeps', () => {
+    const many = (n: number, of: () => unknown) => Array.from({ length: n }, of);
+    const points = many(ANNOTATION_LIMITS.points + 5, () => [1, 2]);
+    const { world, warnings } = readWorld(
+      file({
+        systems: [
+          ...many(LIMITS.systems, () => ({ bodies: [] })),
+          {
+            bodies: [
+              body({
+                moons: many(LIMITS.moons + 3, () => body()),
+                annotations: { items: [{ kind: 'path', points }, { kind: 'marker', tags: many(40, () => Math.random().toString(36)) }] },
+              }),
+            ],
+          },
+        ],
+        planes: many(LIMITS.planes + 1, () => body()),
+      }),
+    );
+    const all = warnings.join(' ');
+    expect(world.systems.length).toBe(LIMITS.systems);
+    expect(all).toMatch(/had 65 star systems; Fantasim keeps the first 64/);
+    expect(all).toMatch(/had 33 planes; Fantasim keeps the first 32/);
+    // The system with the moons and the marks was the 65th, so nothing is said of what it held.
+    expect(all).not.toMatch(/moons|corners|tags/);
+    const second = readWorld(file({ systems: [{ bodies: [body({ name: 'Veseth', moons: many(LIMITS.moons + 3, () => body()), annotations: { items: [{ kind: 'path', points }, { kind: 'marker', tags: many(40, (() => { let n = 0; return () => `t${n++}`; })()) }] } })] }] }));
+    const said = second.warnings.join(' ');
+    expect(said).toMatch(/had 19 moons of “Veseth”; Fantasim keeps the first 16/);
+    expect(said).toMatch(/A path or zone had more than 500 corners/);
+    expect(said).toMatch(/A mark had more than 16 tags/);
+    expect(readWorld(file({})).warnings).toEqual([]);
+  });
+  it('calls an empty file empty, since a world of planes alone is a world', () => {
+    expect(() => readWorld(file({ systems: [{ bodies: [] }], planes: [] }))).toThrow(/empty: it has no planets, moons or planes/);
+    expect(readWorld(file({ systems: [], planes: [body()] })).world.planes.length).toBe(1);
+  });
+  it('cuts long text between characters, never inside one', () => {
+    const family = '👨‍👩‍👧‍👦';
+    const { world } = readWorld(file({ systems: [{ bodies: [body({ note: 'x'.repeat(1999) + family, annotations: { items: [{ kind: 'marker', name: 'n'.repeat(119) + family, tags: ['t'.repeat(39) + family] }] } })] }] }));
+    const b = currentBody(world);
+    expect(b.note).toBe('x'.repeat(1999));
+    const mark = b.annotations!.items[0];
+    expect(mark.kind === 'marker' && mark.name).toBe('n'.repeat(119));
+    expect(mark.kind === 'marker' && mark.tags).toEqual(['t'.repeat(39)]);
+  });
+  it('keeps a copy’s name, and a new system’s, inside the limit', () => {
+    const long = 'é'.repeat(MAX_NAME);
+    expect(Array.from(withSuffix(long, ' copy')).length).toBe(MAX_NAME);
+    expect(withSuffix(long, ' copy').endsWith(' copy')).toBe(true);
+    expect(withSuffix('Veseth', ' copy')).toBe('Veseth copy');
+    let world = newWorld('Continents', 1);
+    world = renameNode(world, world.current, long);
+    const copy = duplicateNode(world, world.current);
+    const name = findBody(copy.world, copy.id!)!.body.name;
+    expect(parseWorld(serializeWorld(copy.world)).systems[0].bodies.map((b) => b.name)).toContain(name);
+    expect(name.endsWith(' copy')).toBe(true);
+  });
+});
+
+describe('ids the app keeps for itself', () => {
+  it('leaves "world" and "planes" alone, and gives another id to one that starts with the reserved mark, keeping what pointed at it', () => {
+    const text = JSON.stringify({
+      format: 'fantasim', formatVersion: 1, current: '@planes',
+      systems: [{ id: 'world', bodies: [{ id: 'planes', stack: [] }, { id: '@world', stack: [] }] }],
+      planes: [{ id: '@planes', stack: [] }],
+      portals: [{ id: 'p', plane: '@planes', to: '@world' }],
+    });
+    const world = parseWorld(text);
+    const ids = [world.systems[0].id, ...world.systems[0].bodies.map((b) => b.id), world.planes[0].id];
+    expect(ids.slice(0, 2)).toEqual(['world', 'planes']);
+    expect(ids.every((id) => !id.startsWith(RESERVED_ID))).toBe(true);
+    expect(new Set(ids).size).toBe(4);
+    expect(world.current).toBe(world.planes[0].id);
+    expect(world.portals).toEqual([{ id: 'p', name: 'Portal', plane: world.planes[0].id, to: world.systems[0].bodies[1].id }]);
   });
 });

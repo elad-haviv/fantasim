@@ -34,4 +34,6 @@ export interface FrameHost {
   draw(spec: FrameSpec, target: HTMLCanvasElement): void;
   /** The map's size on screen now, or null when it is not on show. */
   screen(): ScreenSize | null;
+  /** Call `onResize` whenever the map's size on screen changes. Gives back the function that stops it. */
+  watch?(onResize: () => void): () => void;
 }

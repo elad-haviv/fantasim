@@ -1,6 +1,6 @@
 import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react';
 import {
-  KIND_LABELS, LIMITS, STAR_KINDS, STAR_LABELS, addMoon, addPlane, addPlanet, addPortal, addSystem, canDelete, canMove,
+  KIND_LABELS, LIMITS, RESERVED_ID, STAR_KINDS, STAR_LABELS, addMoon, addPlane, addPlanet, addPortal, addSystem, canDelete, canMove,
   climateInputs, currentRef, deleteNode, deletePortal, duplicateNode, findBody, findSystem, kindLabel, listBodies,
   moveNode, portalsOf, rerollSeed, withBody, withPortal, withSystem,
   type Added, type Body, type StarKind, type StarSystem, type WorldFile,
@@ -8,8 +8,9 @@ import {
 import { NameInput } from './controls';
 
 /** What the browser is showing the details of: the world, a star system, the planes, or a body (by id). */
-export const WORLD_NODE = 'world';
-export const PLANES_NODE = 'planes';
+// The list's own rows. No id in a world starts with RESERVED_ID, so a system or planet called "world" or "planes" is never taken for one of them.
+export const WORLD_NODE = `${RESERVED_ID}world`;
+export const PLANES_NODE = `${RESERVED_ID}planes`;
 
 const STAR_COLOURS: Record<StarKind, string> = { yellow: '#e8b730', orange: '#e08a3c', red: '#c8553d', white: '#f4f1e6', blue: '#8fb8e8' };
 

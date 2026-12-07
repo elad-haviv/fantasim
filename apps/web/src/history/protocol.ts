@@ -1,5 +1,5 @@
 /** What the app and the history worker say to each other. Every message carries the job it belongs to. */
-import type { SimSettings } from '@fantasim/core';
+import type { Authored, SimSettings } from '@fantasim/core';
 import type { Fields, History, SimTerrain, YearView } from '@fantasim/sim';
 
 /** How far a run has got. Cheap enough to send many times a second. */
@@ -21,6 +21,10 @@ export type ToWorker =
   | { type: 'more'; job: number; year: number }
   /** The world as it stood in one year. */
   | { type: 'view'; job: number; req: number; year: number }
+  /** Take up a finished history that was run before (for a planet the user has come back to), as if it had just been run here. */
+  | { type: 'adopt'; job: number; terrain: SimTerrain; history: History }
+  /** The locked names changed. Names never steer the simulation, so nothing is run again. */
+  | { type: 'renames'; job: number; authored: Authored[] }
   /** Stop and forget the history in hand. */
   | { type: 'drop'; job: number };
 

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import {
-  CELL_COUNTS, KIND_LABELS, MAX_IMAGES, MAX_LAYERS, MAX_SEA, PRESET_NAMES, applyPreset, imageKindFor, insertLayer, moveLayer,
-  removeLayer, rerollSeed, type Body, type Layer, type SkyFacts,
+  CELL_COUNTS, KIND_LABELS, MAX_IMAGES, MAX_LAYERS, MAX_SEA, PRESET_NAMES, applyPreset, insertLayer, moveLayer,
+  pictureCount, removeLayer, rerollSeed, type Body, type Layer, type SkyFacts,
 } from '@fantasim/core';
 import { HistorySection } from '../history/HistorySection';
 import { SkySection } from './SkySection';
@@ -27,8 +27,8 @@ export function PlanetPanel(props: {
   const setStack = (stack: Layer[], tag = '') => props.onChange({ ...b, stack, preset: 'Custom' }, tag);
   const canAdd = b.stack.length < MAX_LAYERS;
   // Pictures share a few places on the graphics card, so a planet can use only so many different ones.
-  const pictures = new Set(b.stack.filter((l) => l.image && imageKindFor(l) === l.image.kind).map((l) => l.image));
-  const pictureRoom = pictures.size < MAX_IMAGES;
+  // A picture is counted once however many layers show it, and not at all once no layer uses it.
+  const pictureRoom = pictureCount(b.stack) < MAX_IMAGES;
   const add = (kind: (typeof LAYER_KINDS)[number]) => {
     const used = new Set(b.stack.map((l) => l.seed));
     let seed = 1;

@@ -1,5 +1,6 @@
-import { useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { entityOf, nameOf, type History, type YearView } from '@fantasim/sim';
+import { NameLock } from '../history/NameLock';
 import { Name, Sentence } from './Chronicle';
 import {
   eventPartsOf, CATEGORY, KIND_LABEL, categoryOf, describe, dynastyTree, entityFacts, entityTimeline, grudgesOf, kinAround, kindOf, knownWhere, partsOf, rulersOf,
@@ -107,6 +108,11 @@ function Branch({ n, year, here, followed, onOpen, nameOf: name }: { n: TreeNode
 export function Drawer(p: DrawerProps) {
   const { history: h, id, view } = p;
   const [wide, setWide] = useState(false);
+  // Another entry opens at its top, not where the last one was scrolled to.
+  const scroller = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = 0;
+  }, [id]);
   const year = view.year;
   const kind = kindOf(h, id);
   if (!kind) return null;
@@ -150,7 +156,7 @@ export function Drawer(p: DrawerProps) {
         <h2>{title}</h2>
         <p className="nv-drawer-what">
           {p.back ? `${KIND_LABEL[kind]} · ` : ''}
-          {describe(h, id, view)}
+          {describe(h, id, view, p.upTo)}
         </p>
         <div className="nv-actions">
           <button type="button" className={isFollowed ? 'on' : 'primary'} aria-pressed={isFollowed} onClick={() => p.onFollow(id)} title={isFollowed ? 'Stop following this thread' : 'Pin this as a thread in the side column'}>
@@ -177,8 +183,9 @@ export function Drawer(p: DrawerProps) {
             Open in Lore
           </button>
         </div>
+        <NameLock id={id} name={title} className="nv-actions nv-name-lock" />
       </header>
-      <div className="nv-drawer-body">
+      <div className="nv-drawer-body" ref={scroller}>
         <section>
           <h3>In year {year}</h3>
           {status && <p className="nv-status">{status}</p>}
@@ -228,7 +235,7 @@ export function Drawer(p: DrawerProps) {
                 </TreeRow>
               )}
               <TreeRow label={kin.spouses.length ? 'Married' : 'Self'}>
-                <Card c={{ id, name: title, female: person.female, born: person.born, died: person.died, note: '' }} year={year} self onOpen={p.onOpen} />
+                <Card c={{ id, name: title, female: person.female, born: person.born, died: person.died !== null && person.died <= cut ? person.died : null, note: '' }} year={year} self onOpen={p.onOpen} />
                 {kin.spouses.map((c) => (
                   <Card key={c.id} c={c} year={year} onOpen={p.onOpen} />
                 ))}

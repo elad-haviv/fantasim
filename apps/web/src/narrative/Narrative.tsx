@@ -21,6 +21,10 @@ export interface NarrativeProps {
   onShowOnMap: (target: { cell?: number; entityId?: string }) => void;
   /** The history is still being run. */
   running: boolean;
+  /** The history on show is out of date: the land, or the history settings, changed after it was run. */
+  stale?: 'land' | 'settings' | null;
+  /** Run the history again from the start, or null when it cannot be run just now. */
+  onRun?: (() => void) | null;
 }
 
 interface Prefs {
@@ -63,7 +67,7 @@ const CAST_CAP = 60;
 const hueColor = (hue: number) => `hsl(${Math.round(hue * 360)} 48% 40%)`;
 
 /** The Narrative workspace: the chronicle as a scrolling annal, with the cast, followed threads, what changed and the numbers over time beside it. */
-export function Narrative({ history, year, onYear, onShowOnMap, running }: NarrativeProps) {
+export function Narrative({ history, year, onYear, onShowOnMap, running, stale = null, onRun = null }: NarrativeProps) {
   const [prefs, setPrefs] = useState<Prefs>(() => {
     const p = loadJson(PREFS_KEY, DEFAULT_PREFS);
     return { ...p, size: ([0, 1, 2] as const).includes(p.size) ? p.size : 0, zoom: ZOOMS.includes(p.zoom) ? p.zoom : 'years', cast: CAST_MODES.includes(p.cast) ? p.cast : 'rulers', sideW: Math.max(SIDE_MIN, Math.min(SIDE_MAX, Number(p.sideW) || 340)) };
@@ -84,7 +88,22 @@ export function Narrative({ history, year, onYear, onShowOnMap, running }: Narra
       </div>
     );
   }
-  return <Loaded history={history} year={year} onYear={onYear} onShowOnMap={onShowOnMap} running={running} prefs={prefs} set={set} />;
+  return (
+    <div className="nv-wrap">
+      {stale && (
+        <div className="nv-stale" role="status">
+          <span>
+            {stale === 'land' ? 'The land has changed since this history was run' : 'The history settings have changed since this history was run'}, so it is out of date. This is the
+            history as it was run.
+          </span>
+          <button type="button" className="primary" disabled={!onRun} onClick={() => onRun?.()} title={onRun ? 'Work out the history again, from the land and the settings as they are now' : 'The planet’s cells are still being built'}>
+            Run again
+          </button>
+        </div>
+      )}
+      <Loaded history={history} year={year} onYear={onYear} onShowOnMap={onShowOnMap} running={running} prefs={prefs} set={set} />
+    </div>
+  );
 }
 
 interface LoadedProps extends Omit<NarrativeProps, 'history' | 'terrain'> {
@@ -426,7 +445,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
                             <button type="button" className="nv-thread-name" onClick={() => openEntry(id)} title="Open the entry">
                               {nameOf(h, id, year)}
                             </button>
-                            <span className="nv-thread-kind">{notYet ? 'Not yet' : gone ? `Ended ${span.to}` : describe(h, id, view) || KIND_LABEL[kindOf(h, id)!]}</span>
+                            <span className="nv-thread-kind">{notYet ? 'Not yet' : gone ? `Ended ${span.to}` : describe(h, id, view, upTo) || KIND_LABEL[kindOf(h, id)!]}</span>
                           </div>
                           {latest >= 0 ? (
                             <p className="nv-thread-last">

@@ -5,7 +5,7 @@
  */
 import { KIND_PRESETS, newBody, planetName } from './presets';
 import {
-  KIND_LABELS, LIMITS, SKY_LIMITS, tiltFromDegrees,
+  KIND_LABELS, LIMITS, MAX_NAME, SKY_LIMITS, clipText, tiltFromDegrees,
   type Body, type BodyKind, type Portal, type Sky, type StarSystem, type WorldFile,
   cleanName, clipName,
 } from './world';
@@ -118,7 +118,7 @@ export function addSystem(world: WorldFile, seed: number): Added {
   const taken = new Set<string>();
   const id = freshId(world, 'system', taken);
   const planet = newBody(KIND_PRESETS.planet, seed, freshId(world, 'body', taken));
-  const system: StarSystem = { id, name: `${planet.name} system`, star: { name: planetName(seed + 1), kind: 'yellow' }, bodies: [planet] };
+  const system: StarSystem = { id, name: withSuffix(planet.name, ' system'), star: { name: planetName(seed + 1), kind: 'yellow' }, bodies: [planet] };
   return { world: { ...world, systems: [...world.systems, system], current: planet.id }, id };
 }
 
@@ -157,11 +157,16 @@ export function renameNode(world: WorldFile, id: string, name: string): WorldFil
   return ref ? withBody(world, { ...ref.body, name: clean }) : world;
 }
 
+/** A name with a word added, the name cut so that the whole still fits the limit and is not cut again when the file is next read. */
+export function withSuffix(name: string, suffix: string): string {
+  return clipText(name, MAX_NAME - Array.from(suffix).length).trimEnd() + suffix;
+}
+
 function copyBody(world: WorldFile, body: Body, taken: Set<string>, rename: boolean): Body {
   return {
     ...body,
     id: freshId(world, 'body', taken),
-    name: rename ? `${body.name} copy` : body.name,
+    name: rename ? withSuffix(body.name, ' copy') : body.name,
     stack: body.stack.map((l) => ({ ...l })),
     sky: { ...body.sky },
     moons: body.moons.map((m) => copyBody(world, m, taken, false)),
@@ -182,7 +187,7 @@ export function duplicateNode(world: WorldFile, id: string): Added {
     const copy: StarSystem = {
       ...system,
       id: freshId(world, 'system', taken),
-      name: `${system.name} copy`,
+      name: withSuffix(system.name, ' copy'),
       star: { ...system.star },
       bodies: system.bodies.map((b) => copyBody(world, b, taken, false)),
     };

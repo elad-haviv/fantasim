@@ -1,0 +1,32 @@
+/* The History section of the Planet panel: the starting peoples, the caps, the pins and locks. */
+.peoples-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 10px 0 4px; }
+.peoples-head h3, .sub-head { font-size: 16.5px; }
+.sub-head { margin: 14px 0 4px; }
+.peoples-head .count, .sub-head .count { font: 13.5px var(--sans); font-weight: 400; margin-left: 4px; }
+.peoples-head button { min-height: 32px; font-size: 14px; padding: 0 12px; }
+.peoples { list-style: none; margin: 0 0 6px; padding: 0; }
+.peoples > li { padding: 8px 0 6px; border-top: 1px solid var(--line); }
+.peoples > li.placing { background: rgba(180, 71, 42, 0.07); box-shadow: -8px 0 0 rgba(180, 71, 42, 0.07), 8px 0 0 rgba(180, 71, 42, 0.07); }
+.people-name { display: grid; grid-template-columns: 24px minmax(0, 1fr) auto; align-items: center; gap: 6px; }
+.people-n { display: grid; place-items: center; width: 22px; height: 18px; border-radius: 3px; background: #3a2a14; color: #fffcf4; font: 600 12px var(--sans); }
+.people-name input { width: 100%; min-width: 0; min-height: 34px; }
+.peoples .hint { margin: 4px 0 4px 30px; }
+.people-place { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: 30px; font-size: 13.5px; }
+.people-place > span { flex: 1 1 130px; min-width: 0; color: var(--ink); }
+.people-place button, .quiet-btn, .pins button { min-height: 30px; font-size: 13.5px; padding: 0 10px; flex: none; }
+.people-place button.on, .people-place button.on:hover:not(:disabled) { background: #b4472a; border-color: #b4472a; color: #fff8ea; font-weight: 600; }
+.peoples .people-go { color: #9a2a1c; }
+.people-traits { margin: 4px 0 0 30px; }
+.pins { list-style: none; margin: 0 0 6px; padding: 0; font-size: 13.5px; line-height: 1.4; }
+.pins li { display: flex; align-items: flex-start; gap: 8px; padding: 6px 0; border-top: 1px solid var(--line); }
+.pins li > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.pins small { display: block; color: var(--grey); font-size: 13px; }
+.pins li.broken small { color: #9a2a1c; }
+.row > .hint { margin: 0; white-space: nowrap; }
+
+/* Rename and Lock name on an entity card. */
+.name-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.entity-card .name-lock { padding: 0 0 4px; }
+.name-lock input { flex: 1 1 120px; min-width: 0; min-height: 32px; font-size: 14px; }
+.name-lock button.on, .name-lock button.on:hover:not(:disabled) { background: var(--ink); border-color: var(--ink); color: #fff8ea; }
+.name-locked { font-size: 13px; color: var(--grey); }

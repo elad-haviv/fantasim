@@ -5,11 +5,12 @@
  * `useHistory()`, through `HistoryContext`.
  */
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { cleanSim, simOf, withSim, type Body, type SimSettings } from '@fantasim/core';
-import type { Fields, History, YearView } from '@fantasim/sim';
+import { cleanSim, renameOf, simOf, withRename, withSim, type Authored, type Body, type SimSettings } from '@fantasim/core';
+import { setRenames, type Fields, type History, type PinStatus, type YearView } from '@fantasim/sim';
 import type { Terrain } from '@fantasim/terrain';
 import { HistoryClient } from './historyClient';
 import type { Progress } from './protocol';
+import { Shelf, staleReason, type JobKey } from './shelf';
 
 /** A place to show on the map: a cell of the terrain, or a position in degrees (as the simulator gives them). */
 export type MapTarget = number | { lon: number; lat: number };
@@ -72,30 +73,64 @@ export interface HistoryApi {
   /** The one selected entity, by id, in every workspace. */
   selected: string | null;
   select: (id: string | null) => void;
+
+  /**
+   * The history on hand for this planet even when the land has changed since it was run (`history` is null then):
+   * for reading in the Narrative workspace, under a notice that it is out of date.
+   */
+  kept: History | null;
+  /** How each pin and each starting people fared in the history on show. */
+  pins: PinStatus[];
+  /** The simulator version the open world was made with, when it is not this app's; null otherwise. */
+  olderSim: string | null;
+  /** The starting people (its place in the list) the next click on the map gives a starting place to, or null. */
+  placing: number | null;
+  setPlacing: (slot: number | null) => void;
+  /** True while the History section is on screen, so the map marks where each people starts. */
+  showStarts: boolean;
+  setShowStarts: (on: boolean) => void;
+  /** False when names cannot be changed here (no world to keep them in). */
+  canRename: boolean;
+  /** The locked name of an entity, or null when it carries the name the history gave it. */
+  lockedName: (id: string) => string | null;
+  /** Lock an entity's name, in every year. An empty name takes the lock off. Nothing is run again. */
+  rename: (id: string, name: string) => void;
 }
 
 const NOOP = () => undefined;
+const NO_PINS: PinStatus[] = [];
 export const NO_HISTORY: HistoryApi = {
   history: null, fields: null, running: false, progress: null, year: 0, setYear: NOOP, view: null, viewAt: () => Promise.reject(new Error('There is no history to read.')), terrain: null, focusOnMap: NOOP,
   status: 'none', staleWhy: null, span: null, canRun: false, run: NOOP, runMore: NOOP, runOn: NOOP,
   playing: false, setPlaying: NOOP, speed: 10, setSpeed: NOOP, step: 10, setStep: NOOP, stepBy: NOOP,
   selected: null, select: NOOP,
+  kept: null, pins: [], olderSim: null, placing: null, setPlacing: NOOP, showStarts: false, setShowStarts: NOOP, canRename: false, lockedName: () => null, rename: NOOP,
 };
 
 export const HistoryContext = createContext<HistoryApi>(NO_HISTORY);
 /** The history, the current year and the selection. Use it anywhere under the app. */
 export const useHistory = (): HistoryApi => useContext(HistoryContext);
 
-/** What a history depends on besides the land: every setting but how far to run, which only makes it longer. */
+/**
+ * What a history depends on besides the land: every setting but how far to run, which only makes it longer, and
+ * the locked names, which never steer the simulation and are applied to a history as it stands.
+ */
 export function simKey(sim: SimSettings): string {
-  return JSON.stringify({ ...sim, runTo: 0 });
+  return JSON.stringify({ ...sim, runTo: 0, authored: sim.authored.filter((a) => a.kind !== 'rename') });
 }
 
-interface Job {
-  /** The planet, the land and the settings it was started for. */
-  planet: string;
-  terrainKey: string;
-  simKey: string;
+/** The locked names of some settings, as one string: it changes when a name is locked, changed or let go. */
+export const renameKey = (authored: Authored[]): string => JSON.stringify(authored.filter((a) => a.kind === 'rename').map((a) => [a.target, a.name]));
+
+/** A finished history of a planet the user has left, as it was on show. */
+interface Kept {
+  job: Job;
+  history: History;
+  fields: Fields | null;
+  year: number;
+}
+
+interface Job extends JobKey {
   from: number;
 }
 
@@ -113,6 +148,10 @@ export interface EngineInput {
   speed: number;
   step: number;
   onPrefs: (patch: { speed?: number; step?: number }) => void;
+  /** The simulator version the open world was made with, when it is not this app's. */
+  olderSim?: string | null;
+  /** A history is being run from the start with this app's simulator. */
+  onRun?: () => void;
 }
 
 export function useHistoryEngine(input: EngineInput): HistoryApi {
@@ -131,6 +170,13 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
   const [year, setYearState] = useState(0);
   const [playing, setPlayingState] = useState(false);
   const [selected, setSelected] = useState<string | null>(null);
+  const [placing, setPlacing] = useState<number | null>(null);
+  const [showStarts, setShowStarts] = useState(false);
+  /** A history brought back from the shelf that the worker has not been given yet. */
+  const [pending, setPending] = useState<Kept | null>(null);
+  /** Counts each time the worker's history changed without a run (taken up again, renamed), so the year is asked for again. */
+  const [turn, setTurn] = useState(0);
+  const shelf = useRef(new Shelf<Kept>(4));
   /** While the first run goes, the year follows it, until the user picks a year of their own. */
   const follow = useRef(false);
   const client = useRef<HistoryClient | null>(null);
@@ -175,13 +221,55 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
     setPlayingState(false);
     setSelected(null);
   }, []);
-  // Another planet altogether: its history is not this one's.
+  // Another planet altogether: its history is not this one's. A finished history is put on the shelf, and the
+  // history of the planet come back to is taken off it.
+  const seen = useRef({ job, history, fields, running, year });
+  const seenPlanet = useRef(planet);
   useEffect(() => {
-    if (job && job.planet !== planet) forget();
-  }, [job, planet, forget]);
+    if (seenPlanet.current === planet) return;
+    const left = seenPlanet.current, was = seen.current;
+    seenPlanet.current = planet;
+    if (was.job && was.job.planet === left && was.history && !was.running) shelf.current.put(left, { job: was.job, history: was.history, fields: was.fields, year: was.year });
+    forget();
+    setPlacing(null);
+    const back = shelf.current.take(planet);
+    setPending(back);
+    if (back) {
+      setJob(back.job);
+      setHistory(back.history);
+      setFields(back.fields);
+      setYearState(back.year);
+    }
+  }, [planet, forget]);
+  // Kept as of the last render: when the planet changes, this is still the planet that was left.
+  seen.current = { job, history, fields, running, year };
+  // The worker takes the history up again once the planet's cells are built, if they are still the cells it ran on.
+  useEffect(() => {
+    if (!pending || !terrain || !client.current) return;
+    if (pending.job.planet !== planet || job !== pending.job) return setPending(null);
+    if (pending.job.terrainKey !== terrainKey) return;
+    const { mesh, elev, temp, moist, biome, flux, down, rivers } = terrain;
+    client.current.adopt({ mesh, elev, temp, moist, biome, flux, down, rivers }, history ?? pending.history, `${planet}|${terrainKey}|${pending.job.simKey}`);
+    setPending(null);
+    setTurn((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pending, terrain, terrainKey, planet, job]);
+
+  // Locked names are applied to the history as it stands: names never steer the simulation.
+  const names = useMemo(() => renameKey(sim.authored), [sim.authored]);
+  useEffect(() => {
+    if (!history || !job || job.planet !== planet) return;
+    if (renameKey(history.settings.authored) === names) return;
+    const next: History = { ...history, settings: { ...history.settings } };
+    setRenames(next, sim.authored);
+    setHistory(next);
+    client.current?.renames(sim.authored);
+    setTurn((n) => n + 1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [names, history, job, planet]);
 
   const onLand = job !== null && job.planet === planet && job.terrainKey === terrainKey;
-  const staleWhy = !job || job.planet !== planet ? null : job.terrainKey !== terrainKey ? 'land' : job.simKey !== key ? 'settings' : null;
+  const staleWhy = staleReason(job, { planet, terrainKey, simKey: key }, sim.runTo, history && !running ? history.year : null);
   const done = history ? history.year : progress ? progress.year : job ? job.from : 0;
   const span = useMemo(
     () => (job && onLand ? { from: job.from, done, to: Math.max(done, sim.runTo, progress?.to ?? 0) } : null),
@@ -189,6 +277,10 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
   );
   const spanNow = useRef(span);
   spanNow.current = span;
+  /** The years the current year may be in: the time bar's, or those of a history kept for reading though the land has changed. */
+  const range = span ?? (job && job.planet === planet && history ? { from: job.from, done: history.year } : null);
+  const rangeNow = useRef(range);
+  rangeNow.current = range;
 
   const run = useCallback(() => {
     const { terrain: T, planet: of, terrainKey: tk, body: b } = now.current;
@@ -196,6 +288,8 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
     const s = cleanSim(simOf(b), b.seed);
     follow.current = true;
     setJob({ planet: of, terrainKey: tk, simKey: simKey(s), from: s.startYear });
+    setPending(null);
+    now.current.onRun?.();
     setHistory(null);
     setFields(null);
     setView(null);
@@ -235,7 +329,7 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
   }, [runTo]);
 
   const setYear = useCallback((y: number) => {
-    const s = spanNow.current;
+    const s = rangeNow.current;
     if (!s || !Number.isFinite(y)) return;
     follow.current = false;
     setYearState(Math.round(Math.max(s.from, Math.min(s.done, y))));
@@ -243,7 +337,7 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
   // The view follows the year. The client keeps only the newest year asked for.
   useEffect(() => {
     if (job && onLand) client.current?.view(year);
-  }, [year, job, onLand, history]);
+  }, [year, job, onLand, history, turn]);
 
   const setPlaying = useCallback((on: boolean) => {
     const s = spanNow.current;
@@ -297,7 +391,18 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
 
   turnTo.current = focusOnMap;
 
+  const lockedName = useCallback((id: string) => renameOf(cleanSim(simOf(now.current.body), now.current.body.seed), id)?.name ?? null, []);
+  const rename = useCallback((id: string, name: string) => {
+    const { body: b, changeBody } = now.current;
+    const s = cleanSim(simOf(b), b.seed);
+    const next = withRename(s, id, name);
+    if (next !== s) changeBody(withSim(b, next));
+  }, []);
+
   const shown = onLand && terrain !== null;
+  const olderSim = input.olderSim ?? null;
+  const kept = job && job.planet === planet ? history : null;
+  const pins = shown && history ? history.pins : NO_PINS;
   const { onPrefs, speed, step } = input;
   const setSpeed = useCallback((v: number) => now.current.onPrefs({ speed: v }), []);
   const setStep = useCallback((v: number) => now.current.onPrefs({ step: v }), []);
@@ -330,7 +435,19 @@ export function useHistoryEngine(input: EngineInput): HistoryApi {
       stepBy,
       selected,
       select: setSelected,
+      kept,
+      pins,
+      olderSim,
+      placing,
+      setPlacing,
+      showStarts,
+      setShowStarts,
+      canRename: true,
+      lockedName,
+      rename,
     }),
-    [shown, history, fields, running, progress, year, setYear, view, viewAt, terrain, focusOnMap, job, staleWhy, span, run, runMore, runOn, playing, setPlaying, speed, setSpeed, step, setStep, stepBy, selected],
+    // `names` is here so that what reads `lockedName` is drawn again when a name is locked or let go.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [kept, pins, olderSim, placing, showStarts, lockedName, rename, names, shown, history, fields, running, progress, year, setYear, view, viewAt, terrain, focusOnMap, job, staleWhy, span, run, runMore, runOn, playing, setPlaying, speed, setSpeed, step, setStep, stepBy, selected],
   );
 }

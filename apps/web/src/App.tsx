@@ -1,18 +1,19 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld,
+  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld, simulatorChanged, cleanSim, simOf, startsOf, withSim, withStart,
   packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
 } from '@fantasim/core';
 import type { MapStyle, Overlay as RenderOverlay, Projection, View } from '@fantasim/render';
 import { PROJECTIONS, isTilted, nextProjection, northUp, withProjection, zoomView } from '@fantasim/render';
 import { BIOMES, terrainKey as keyOfTerrain, type Terrain } from '@fantasim/terrain';
-import { MapView, type HoverInfo, type MapHistory } from './MapView';
+import { MapView, type HoverInfo, type MapHistory, type MapStarts } from './MapView';
 import { EntityCard } from './history/EntityCard';
 import { HistoryLegend } from './history/HistoryLegend';
 import { TimeBar } from './history/TimeBar';
 import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type HistoryOverlay } from './history/cellData';
 import { Narrative } from './narrative/Narrative';
 import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
+import { startPoints, startRefusal } from './history/starts';
 import type { FrameHost } from './record/frame';
 import { MarkCard } from './marks/MarkCard';
 import { MarksPanel } from './marks/MarksPanel';
@@ -220,6 +221,8 @@ export function App() {
     return () => clearTimeout(id);
   }, [notice]);
 
+  // Set further down, once the map tools exist: puts the tool down and lets go of a half-drawn shape and the selection.
+  const resetMarks = useRef<() => void>(() => undefined);
   const openText = useCallback(
     (text: string, quiet = false) => {
       try {
@@ -227,18 +230,24 @@ export function App() {
         if (quiet) return replaceWorld(w);
         // The world that was open stays in the undo history, the way it does for New.
         setWorld(w);
-        const changed = generatorChanged(w);
+        // Nothing of the last world's drawing carries over, even when the new one's body has the same id.
+        resetMarks.current();
+        const changed = generatorChanged(w), olderSim = simulatorChanged(w);
         say(
           [
             `Opened “${w.name}”.`,
             ...warnings,
             ...(changed ? [`It was made with generator ${w.generator}; this app uses ${GENERATOR_VERSION}, so the planet may look different.`] : []),
+            // The history is never run again by itself: the person is told, and runs it when they choose.
+            ...(olderSim ? ['This world was made with an older history simulator; running history again may tell a different story.'] : []),
             'Undo brings the last world back.',
           ].join(' '),
-          changed,
+          changed || olderSim,
         );
       } catch (err) {
-        say(err instanceof WorldFileError ? err.message : 'That file could not be opened.', true);
+        // No file was opened when the world kept from the last visit turns out to be unreadable: say what happened instead.
+        if (quiet) say('The world kept in this browser from your last visit could not be read, so this is a new one.', true);
+        else say(err instanceof WorldFileError ? err.message : 'That file could not be opened.', true);
       }
     },
     [replaceWorld, setWorld, say],
@@ -321,7 +330,14 @@ export function App() {
   // The history of this planet: run in a worker when asked for, read from here by the whole app.
   const prefsNow = useRef(prefs);
   prefsNow.current = prefs;
+  // A world made with an older simulator says so until its history has been run again here.
+  const [rerun, setRerun] = useState<string | null>(null);
+  const olderSim = simulatorChanged(world) && rerun !== world.created ? (world.simulator ?? null) : null;
+  const createdNow = useRef(world.created);
+  createdNow.current = world.created;
   const H = useHistoryEngine({
+    olderSim,
+    onRun: useCallback(() => setRerun(createdNow.current), []),
     body,
     // The history belongs to the body. A new seed is new land on the same body: the history is then out of date, not gone.
     planet: `${world.created}|${body.id}`,
@@ -355,7 +371,8 @@ export function App() {
   useEffect(() => setHover(null), [terrain, planet]);
 
   const view = prefs.view;
-  const marks = useMarks({ body, changeBody, view, setView: (v) => setPrefs({ view: v }), say });
+  const marks = useMarks({ body, scope: `${world.created}|${body.id}`, changeBody, view, setView: (v) => setPrefs({ view: v }), say });
+  resetMarks.current = marks.reset;
   const reroll = useCallback(() => {
     changeBody({ ...body, seed: rerollSeed(body.seed, Date.now()) });
   }, [body, changeBody]);
@@ -366,6 +383,7 @@ export function App() {
   const startNew = useCallback(() => {
     const seed = rerollSeed(body.seed, Date.now());
     setWorld(newWorld('Continents', seed));
+    resetMarks.current();
     say('A new world. Undo brings the last one back.');
   }, [body.seed, setWorld, say]);
   const readFile = useCallback(
@@ -405,6 +423,25 @@ export function App() {
     () => (H.view ? { view: H.view, cells, places: prefs.places, routes: prefs.routes, selected: H.selected, onOpenEntity: openEntity, onCell: openCell } : null),
     [H.view, cells, prefs.places, prefs.routes, H.selected, openEntity, openCell],
   );
+  // Where the starting peoples begin, marked on the map while the History section is open or one is being placed.
+  const placeStart = useCallback(
+    (lon: number, lat: number, cell: number) => {
+      const slot = H.placing, T = H.terrain ?? terrain;
+      if (slot === null || !T) return;
+      const sim = cleanSim(simOf(body), body.seed);
+      const refuse = startRefusal(T, cell, startsOf(sim), slot);
+      if (refuse) return say(refuse, true);
+      changeBody(withSim(body, cleanSim(withStart(sim, slot, { lon, lat }), body.seed)));
+      H.setPlacing(null);
+      say(`${startsOf(sim)[slot]?.name || `People ${slot + 1}`} will start here. Run history to see it.`);
+    },
+    [H, terrain, body, changeBody, say],
+  );
+  const showStarts = (H.showStarts && prefs.panel && prefs.side === 'body' && universeNode === null) || H.placing !== null;
+  const mapStarts = useMemo<MapStarts | null>(
+    () => (showStarts ? { points: startPoints(cleanSim(simOf(body), body.seed), H.status === 'ready' ? H.history : null, H.placing), placing: H.placing !== null, onPlace: placeStart } : null),
+    [showStarts, body, H.status, H.history, H.placing, placeStart],
+  );
   // What the history says of the cell under the cursor.
   const hoverCell = hover?.cell?.index;
   const hoverHistory = useMemo(() => {
@@ -420,8 +457,8 @@ export function App() {
     };
   }, [H.view, H.history, hoverCell, histOverlay]);
 
-  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks, H, recording });
-  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks, H, recording };
+  const stateRef = useRef({ prefs, keysOpen, universe: universeNode, at: body.id, marks, H, recording, recordOpen });
+  stateRef.current = { prefs, keysOpen, universe: universeNode, at: body.id, marks, H, recording, recordOpen };
   // Keys that must work from anywhere, a text box included, and the keys of an open dialog. They are heard on the way
   // down, before a text box can keep a key to itself.
   useEffect(() => {
@@ -475,7 +512,9 @@ export function App() {
     const onKey = (e: KeyboardEvent) => {
       const el = e.target as HTMLElement | null;
       const typing = isTyping(el);
-      const { prefs: p, universe: uo, at } = stateRef.current;
+      const { prefs: p, at } = stateRef.current;
+      // The Universe list lives beside the map. In another workspace it is not on show, and holds no keys back.
+      const uo = p.workspace === 'map' ? stateRef.current.universe : null;
       if (stateRef.current.recording) return;
       const mod = e.ctrlKey || e.metaKey;
       const k = e.key.toLowerCase();
@@ -491,6 +530,7 @@ export function App() {
       if (mod || e.altKey) return;
       if (e.key === 'Escape') {
         if (typing) el!.blur();
+        else if (stateRef.current.recordOpen) setRecordOpen(false);
         else if (stateRef.current.marks.escape()) return;
         else if (uo !== null) setUniverse(null);
         return;
@@ -562,6 +602,11 @@ export function App() {
   const stats = building ? undefined : terrain?.stats;
 
   const narrative = prefs.workspace === 'narrative';
+  // The Universe list sits beside the map, so opening it, or a place in it, from another workspace goes to the map.
+  const openUniverse = (node: string | null) => {
+    setUniverse(node);
+    if (node !== null && prefs.workspace !== 'map') setPrefs({ workspace: 'map' });
+  };
   return (
     <HistoryContext.Provider value={H}>
     <div
@@ -586,12 +631,12 @@ export function App() {
             { value: 'narrative', label: 'Narrative', title: 'The chronicle of the history fills the screen (3)' },
           ]}
         />
-        <Crumbs world={world} onOpen={setUniverse} />
+        <Crumbs world={world} onOpen={openUniverse} />
         <button
           type="button"
           className="universe-toggle"
-          aria-pressed={universeNode !== null}
-          onClick={() => setUniverse(universeNode === null ? body.id : null)}
+          aria-pressed={universeNode !== null && !narrative}
+          onClick={() => openUniverse(universeNode === null || narrative ? (universeNode ?? body.id) : null)}
           title="Every star system, planet, moon and plane in this world (U)"
         >
           Universe
@@ -633,7 +678,9 @@ export function App() {
       {narrative && (
         <div className="narrative-slot" inert={recording}>
           <Narrative
-            history={H.history}
+            history={H.history ?? H.kept}
+            stale={H.status === 'stale' ? H.staleWhy : null}
+            onRun={H.canRun ? H.run : null}
             terrain={H.terrain}
             year={H.year}
             onYear={H.setYear}
@@ -709,6 +756,7 @@ export function App() {
               layerCount={body.stack.length}
               terrain={terrain}
               history={mapHistory}
+              starts={mapStarts}
               view={prefs.view}
               onView={onView}
               style={prefs.mapStyle}
@@ -736,7 +784,15 @@ export function App() {
                 </div>
               </div>
             )}
-            <button type="button" className="panel-toggle" onClick={() => setPrefs({ panel: !prefs.panel })} title="Hide or show the settings ([)" aria-pressed={prefs.panel}>
+            {/* While the Universe list has the side panel, the settings are not there to hide or show. */}
+            <button
+              type="button"
+              className="panel-toggle"
+              disabled={universeNode !== null}
+              onClick={() => setPrefs({ panel: !prefs.panel })}
+              title={universeNode !== null ? 'The Universe list is open in the side panel. Close it (U, or Back to the map) to get the settings back.' : 'Hide or show the settings ([)'}
+              aria-pressed={prefs.panel}
+            >
               {prefs.panel ? '‹ Settings' : 'Settings ›'}
             </button>
             <select
@@ -928,7 +984,7 @@ export function App() {
                 </span>
               )}
             </>
-          ) : (
+          ) : narrative ? null : (
             <span className="quiet">Point at the map to read a place.</span>
           )}
         </div>

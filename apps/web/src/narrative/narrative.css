@@ -268,3 +268,13 @@ button.nv-y:hover:not(:disabled) { background: transparent; text-decoration: und
 @media (max-width: 1180px) {
   .nv-search { width: 170px; }
 }
+
+/* An out-of-date history is still shown, under a notice that says so. */
+.nv-wrap { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; min-height: 0; min-width: 0; }
+.nv-wrap > .nv { grid-row: 2; }
+.nv-stale { grid-row: 1; display: flex; align-items: center; gap: 14px; padding: 8px 16px; background: #fbeee6; border-bottom: 1px solid #e2b9a6; color: #8a2a1c; font-size: 15px; line-height: 1.4; }
+.nv-stale span { flex: 1; min-width: 0; }
+.nv-stale button { flex: none; min-height: 34px; }
+.nv-name-lock { margin-top: 6px; align-items: center; }
+.nv-name-lock input { flex: 1; min-width: 120px; min-height: 34px; font-size: var(--small); }
+.nv-name-lock .name-locked { font-size: var(--label); color: var(--grey); }
