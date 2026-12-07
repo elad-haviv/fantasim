@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  LORE_LIMITS, addFolder, addLoreImage, addNote, blankRecord, cleanLore, deleteFolder, emptyLore, folderWithin, isBlank, loreKey, loreOf, moveFolder,
+  LORE_LIMITS, addFolder, freeFolderName, addLoreImage, addNote, blankRecord, cleanLore, deleteFolder, emptyLore, folderWithin, isBlank, loreKey, loreOf, moveFolder,
   newWorld, pictureReadable, readWorld, removeLoreImage, renameFolder, serializeWorld, withLore, withRecord, withoutRecord, type Lore,
 } from '../src';
 
@@ -187,6 +187,44 @@ describe('editing lore', () => {
     lore = deleteFolder(lore, b.id);
     expect(lore.entries[n.id].folder).toBe(a.id);
     expect(lore.folders.map((f) => f.id)).toEqual([a.id]);
+  });
+
+  it('never leaves two folders with one name in one place (#105)', () => {
+    let lore = emptyLore();
+    const a = addFolder(lore, 'Shared', null, 1)!;
+    const b = addFolder(a.lore, 'shared', null, 2)!;
+    lore = b.lore;
+    expect(lore.folders.map((f) => f.name)).toEqual(['Shared', 'shared 2']);
+    expect(addFolder(lore, 'New folder', null, 3)!.lore.folders.at(-1)!.name).toBe('New folder');
+    // Renaming to a name taken there, but not to its own.
+    expect(renameFolder(lore, b.id, 'SHARED').folders.find((f) => f.id === b.id)!.name).toBe('SHARED 2');
+    expect(renameFolder(lore, a.id, 'shared').folders.find((f) => f.id === a.id)!.name).toBe('shared');
+    // Moving into a folder that has one of that name, and deleting a folder whose folders move up beside one.
+    const inner = addFolder(lore, 'Shared', a.id, 4)!;
+    lore = inner.lore;
+    expect(lore.folders.find((f) => f.id === inner.id)!.name).toBe('Shared');
+    const out = moveFolder(lore, inner.id, null);
+    expect(out.folders.filter((f) => f.parent === null).map((f) => f.name)).toEqual(['Shared', 'shared 2', 'Shared 3']);
+    const del = deleteFolder(lore, a.id);
+    expect(del.folders.map((f) => f.name)).toEqual(['shared 2', 'Shared']);
+    expect(freeFolderName([], null, 'x'.repeat(LORE_LIMITS.title))).toBe('x'.repeat(LORE_LIMITS.title));
+    const long = [{ id: 'l', name: 'x'.repeat(LORE_LIMITS.title), parent: null }];
+    expect(freeFolderName(long, null, 'x'.repeat(LORE_LIMITS.title)).length).toBe(LORE_LIMITS.title);
+  });
+
+  it('gives a folder from a file a number when one beside it has its name, and says so (#105)', () => {
+    const raw = {
+      folders: [
+        { id: 'f1', name: 'SharedName', parent: null },
+        { id: 'f2', name: 'SharedName', parent: null },
+        { id: 'f3', name: 'SharedName', parent: 'f1' },
+      ],
+      entries: { a: { id: 'note:a', title: 'A', folder: 'f1' }, b: { id: 'note:b', title: 'B', folder: 'f2' } },
+    };
+    const { world, warnings } = readWorld(fileWith(raw));
+    expect(world.lore!.folders.map((f) => f.name)).toEqual(['SharedName', 'SharedName 2', 'SharedName']);
+    expect(world.lore!.entries['note:b'].folder).toBe('f2');
+    expect(warnings).toEqual(['A folder in the encyclopaedia had the same name as another in the same place, so it is now called “SharedName 2”.']);
   });
 
   it('lets go of a picture nothing uses', () => {

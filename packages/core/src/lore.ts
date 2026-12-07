@@ -191,11 +191,13 @@ export interface LoreCuts {
   shortened: number;
   /** Entries and pictures that had the id of an earlier one; the first is kept. */
   sameId: { entries: number; pictures: number };
+  /** Folders renamed because another in the same place had their name: the names they now have. */
+  renamedFolders: string[];
 }
 
 /** Nothing left out yet: what `cleanLore` fills in. */
 export function noLoreCuts(): LoreCuts {
-  return { over: [], unreadable: 0, badImages: 0, broken: [], tooMany: { tags: 0, fields: 0, pictures: 0 }, long: { text: 0, title: 0 }, shortened: 0, sameId: { entries: 0, pictures: 0 } };
+  return { over: [], unreadable: 0, badImages: 0, broken: [], tooMany: { tags: 0, fields: 0, pictures: 0 }, long: { text: 0, title: 0 }, shortened: 0, sameId: { entries: 0, pictures: 0 }, renamedFolders: [] };
 }
 
 /**
@@ -261,6 +263,15 @@ export function cleanLore(raw: unknown, cuts?: LoreCuts, remap: (id: string) => 
         break;
       }
       seen.add(p);
+    }
+  }
+  // Two folders in one place with one name would show as one, so the later one takes a number.
+  for (let i = 0; i < folders.length; i++) {
+    const f = folders[i];
+    const name = freeFolderName(folders.slice(0, i), f.parent, f.name, f.id);
+    if (name !== f.name) {
+      f.name = name;
+      c.renamedFolders.push(name);
     }
   }
 
@@ -329,6 +340,11 @@ export function loreWarnings(c: LoreCuts): string[] {
   if (c.long.text) out.push(`${c.long.text === 1 ? 'An article' : `${c.long.text} articles`} in the encyclopaedia had more than ${L.text.toLocaleString('en')} characters and ${c.long.text === 1 ? 'was' : 'were'} cut short.`);
   if (c.long.title) out.push(`${c.long.title === 1 ? 'A title' : `${c.long.title} titles`} in the encyclopaedia had more than ${L.title} characters and ${c.long.title === 1 ? 'was' : 'were'} cut short.`);
   if (c.shortened) out.push(c.shortened === 1 ? 'A tag or field in the encyclopaedia was too long and was cut short.' : `${c.shortened} tags and fields in the encyclopaedia were too long and were cut short.`);
+  const rf = c.renamedFolders;
+  if (rf.length) {
+    const names = rf.slice(0, 3).map((n) => `“${n}”`).join(', ') + (rf.length > 3 ? ' and others' : '');
+    out.push(`${rf.length === 1 ? 'A folder' : `${rf.length} folders`} in the encyclopaedia had the same name as another in the same place, so ${rf.length === 1 ? 'it is' : 'they are'} now called ${names}.`);
+  }
   if (c.sameId.entries) out.push(`${c.sameId.entries === 1 ? 'An entry' : `${c.sameId.entries} entries`} in the encyclopaedia had the same id as an earlier one and ${c.sameId.entries === 1 ? 'was' : 'were'} left out.`);
   if (c.sameId.pictures) out.push(`${c.sameId.pictures === 1 ? 'A picture' : `${c.sameId.pictures} pictures`} in the encyclopaedia had the same id as an earlier one and ${c.sameId.pictures === 1 ? 'was' : 'were'} left out.`);
   if (c.unreadable) out.push(`${c.unreadable === 1 ? 'One part' : `${c.unreadable} parts`} of the encyclopaedia could not be read and ${c.unreadable === 1 ? 'was' : 'were'} left out.`);
@@ -401,19 +417,36 @@ export function addNote(lore: Lore, title: string, now: string, folder: string |
   return { lore: { ...lore, entries: { ...lore.entries, [id]: r } }, id };
 }
 
+/**
+ * A name for a folder in `parent` that no other folder there has (whatever the case): `name` itself, or `name 2`,
+ * `name 3`… Folders in one place with one name would show as one in the folder tree.
+ */
+export function freeFolderName(folders: readonly LoreFolder[], parent: string | null, name: string, self?: string): string {
+  const taken = new Set(folders.filter((f) => f.parent === parent && f.id !== self).map((f) => f.name.toLowerCase()));
+  if (!taken.has(name.toLowerCase())) return name;
+  for (let n = 2; ; n++) {
+    const end = ` ${n}`;
+    const next = clipText(name, LORE_LIMITS.title - end.length).trim() + end;
+    if (!taken.has(next.toLowerCase())) return next;
+  }
+}
+
 /** A new folder, at the top or inside another. Null when there are as many folders as can be kept. */
 export function addFolder(lore: Lore, name: string, parent: string | null = null, seed?: number): { lore: Lore; id: string } | null {
   if (lore.folders.length >= LORE_LIMITS.folders) return null;
   const id = freshId('folder-', (k) => lore.folders.some((f) => f.id === k), seed);
-  const clean = clipText(name.trim(), LORE_LIMITS.title).trim() || 'New folder';
   const p = parent && lore.folders.some((f) => f.id === parent) ? parent : null;
+  const clean = freeFolderName(lore.folders, p, clipText(name.trim(), LORE_LIMITS.title).trim() || 'New folder');
   return { lore: { ...lore, folders: [...lore.folders, { id, name: clean, parent: p }] }, id };
 }
 
+/** A folder renamed. A name another folder in the same place has takes a number. */
 export function renameFolder(lore: Lore, id: string, name: string): Lore {
+  const f = lore.folders.find((x) => x.id === id);
   const clean = clipText(name.trim(), LORE_LIMITS.title).trim();
-  if (!clean) return lore;
-  return { ...lore, folders: lore.folders.map((f) => (f.id === id ? { ...f, name: clean } : f)) };
+  if (!f || !clean) return lore;
+  const free = freeFolderName(lore.folders, f.parent, clean, id);
+  return { ...lore, folders: lore.folders.map((x) => (x.id === id ? { ...x, name: free } : x)) };
 }
 
 /** True when `id` is `inside` or one of the folders in it. */
@@ -423,17 +456,22 @@ export function folderWithin(lore: Lore, id: string, inside: string): boolean {
   return false;
 }
 
-/** A folder moved into another (or to the top). A folder cannot go inside itself. */
+/** A folder moved into another (or to the top). A folder cannot go inside itself. It takes a number if one there has its name. */
 export function moveFolder(lore: Lore, id: string, parent: string | null): Lore {
   if (parent !== null && (folderWithin(lore, parent, id) || !lore.folders.some((f) => f.id === parent))) return lore;
-  return { ...lore, folders: lore.folders.map((f) => (f.id === id ? { ...f, parent } : f)) };
+  return { ...lore, folders: lore.folders.map((f) => (f.id === id ? { ...f, parent, name: freeFolderName(lore.folders, parent, f.name, id) } : f)) };
 }
 
 /** A folder deleted. The folders and entries in it move up to its parent; nothing else is deleted. */
 export function deleteFolder(lore: Lore, id: string): Lore {
   const gone = lore.folders.find((f) => f.id === id);
   if (!gone) return lore;
-  const folders = lore.folders.filter((f) => f.id !== id).map((f) => (f.parent === id ? { ...f, parent: gone.parent } : f));
+  // The folders in it move up, and one whose name a folder there has takes a number.
+  const folders = lore.folders.filter((f) => f.id !== id);
+  for (let i = 0; i < folders.length; i++) {
+    const f = folders[i];
+    if (f.parent === id) folders[i] = { ...f, parent: gone.parent, name: freeFolderName(folders.filter((x) => x.parent !== id), gone.parent, f.name, f.id) };
+  }
   const entries: Record<string, LoreRecord> = {};
   for (const [k, r] of Object.entries(lore.entries)) entries[k] = r.folder === id ? { ...r, folder: gone.parent } : r;
   return { ...lore, folders, entries };
