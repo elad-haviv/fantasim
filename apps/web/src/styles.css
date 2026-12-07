@@ -133,8 +133,9 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 .node { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 8px; border-color: transparent; background: transparent; text-align: left; }
 .node:hover:not(:disabled) { background: var(--card); border-color: var(--line); }
 .node.focus { background: var(--card); border-color: var(--line-2); }
-.node-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
-.node-kind { flex: 0 8 auto; min-width: 48px; overflow: hidden; text-overflow: ellipsis; text-align: right; color: var(--grey); font-size: 13px; }
+/* The name comes first: it keeps its full width while there is room, and the words after it ("Moon of ...") take what is left. */
+.node-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.node-kind { flex: 1 1 0; min-width: 48px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: right; color: var(--grey); font-size: 13px; }
 .glyph { flex: none; width: 18px; text-align: center; color: var(--grey); }
 .glyph .star { font-size: 18px; line-height: 1; -webkit-text-stroke: 0.6px #6b5a3a; }
 .dot { display: block; width: 16px; height: 16px; border-radius: 50%; border: 1px solid rgba(0, 0, 0, 0.45); margin: 0 auto; }
@@ -433,3 +434,26 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
 }
 /* The Record button stays in reach however far the panel's choices scroll. */
 .rec-foot { display: flex; flex-direction: column; gap: 8px; position: sticky; bottom: -14px; margin: 0 -14px -14px; padding: 8px 14px 12px; background: var(--card); border-top: 1px solid var(--line); border-radius: 0 0 10px 10px; }
+
+/* Things over the map give each other room. The legend rises above the tool's hint bar; while a card is open on the
+   right, the Start here card moves to the left, past the legend when there is one. */
+.stage:has(.tool-hint) .legend { bottom: 68px; max-height: calc(100% - 146px); }
+.stage:has(.mark-card, .entity-card) .coach { right: auto; left: 84px; }
+.stage:has(.legend):has(.mark-card, .entity-card) .coach { left: 328px; max-width: calc(100% - 328px - 342px); }
+.stage:has(.tool-hint) .coach { bottom: 68px; }
+
+/* Every part of the app has its place in the grid, so a docked panel can take a column of its own. */
+.app > .topbar { grid-row: 1; grid-column: 1 / -1; }
+.app > .main, .app > .narrative-slot { grid-row: 2; grid-column: 1; }
+.app > .timebar { grid-row: 3; grid-column: 1 / -1; }
+.app > .status { grid-row: 4; grid-column: 1 / -1; }
+/* The Record panel is docked at the right, beside the map or the Narrative, which make room for it: it covers no
+   toolbar, header or card. Only a narrow window, with no room to spare, has it float over the corner. */
+.rec-offers { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px; }
+.rec-warn p { margin: 0; }
+@media (min-width: 1101px) {
+  .app:has(> .rec-panel) { grid-template-columns: minmax(0, 1fr) 360px; }
+  .app > .rec-panel { position: relative; right: auto; bottom: auto; grid-row: 2; grid-column: 2; width: auto; max-height: none; min-height: 0; border-width: 0 0 0 1px; border-radius: 0; box-shadow: none; }
+  .app > .rec-panel .rec-body { flex: 1; }
+  .app > .rec-panel .rec-foot { border-radius: 0; }
+}

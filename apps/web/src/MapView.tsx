@@ -82,7 +82,10 @@ export interface MapProps {
   onRecorder?: (host: FrameHost | null) => void;
 }
 
-const PAD = { l: 16, r: 16, t: 64, b: 16 };
+// The tool strip stands at the left edge, so the whole map starts to the right of it: no part of a flat map is under it.
+const PAD = { l: 84, r: 16, t: 64, b: 16 };
+/** Where the tool strip sits over a map `h` tall (see .tools in the stylesheet), with a little room round it. */
+const TOOL_STRIP = (h: number): [number, number, number, number] => [0, h / 2 - 136, 80, h / 2 + 136];
 /** A recorded frame has no toolbar over it: the map sits in the middle. */
 const FRAME_PAD = { l: 12, r: 12, t: 12, b: 12 };
 /** The page behind the map, as the stylesheet paints it: the middle and the rim of a soft glow. */
@@ -446,7 +449,7 @@ export function MapView(props: MapProps) {
       const hist = p.terrain ? p.history : null;
       places.current =
         hist && hist.places
-          ? drawHistory(ctx, F, hist.view, { zoom: p.view.zoom, style: p.style, selected: hist.selected, hover: overPlace.current, routes: hist.routes, names: true })
+          ? drawHistory(ctx, F, hist.view, { zoom: p.view.zoom, style: p.style, selected: hist.selected, hover: overPlace.current, routes: hist.routes, names: true, keepOut: [TOOL_STRIP(h)] })
           : EMPTY_HISTORY_SCENE;
       const m = p.marks;
       scene.current = drawMarks(ctx, F, {
