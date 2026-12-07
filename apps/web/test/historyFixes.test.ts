@@ -141,7 +141,7 @@ describe('pins and locks in words (#33)', () => {
     let next = addAuthored(sim, { kind: 'note', year: 120, lon: null, lat: null, text: 'A comet was seen.' });
     const st = h.states.find((s) => s.endCause === 'conquered' && s.ended! - s.founded > 20)!;
     next = addAuthored(next, { kind: 'protect', state: st.id, until: 600 });
-    const land = h.fields.land.findIndex((v, c) => v && h.fields.hab[c] > 0.3 && !h.settlements.some((s) => s.cell === c));
+    const land = h.fields.land.findIndex((v, c) => v > 0 && h.fields.hab[c] > 0.3 && !h.settlements.some((s) => s.cell === c));
     const v = terrain.mesh.xyz;
     const lon = (Math.atan2(v[land * 3 + 1], v[land * 3]) * 180) / Math.PI, lat = (Math.asin(v[land * 3 + 2]) * 180) / Math.PI;
     next = addAuthored(next, { kind: 'settlement', year: 90, lon, lat, name: 'Highgate' });
