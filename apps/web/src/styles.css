@@ -457,3 +457,9 @@ input[type='checkbox'] { accent-color: var(--accent); width: 18px; height: 18px;
   .app > .rec-panel .rec-body { flex: 1; }
   .app > .rec-panel .rec-foot { border-radius: 0; }
 }
+/* A docked Record panel leaves a narrower map: an open card and the owners' legend are made a little narrower so
+   that both stay whole, side by side. */
+@media (min-width: 1101px) and (max-width: 1480px) {
+  .app:has(> .rec-panel) .stage:has(.entity-card) .legend-wide { width: 228px; }
+  .app:has(> .rec-panel) .entity-card { width: 284px; }
+}

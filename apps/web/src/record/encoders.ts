@@ -205,7 +205,7 @@ export class EmptyRecording extends Error {
 type Pacing = 'paced' | 'running';
 
 /** A recorder on a canvas of its own, with every piece of the file it hands back kept in order. */
-function canvasRecorder(mime: string, width: number, height: number, bitrate: number) {
+function canvasRecorder(mime: string, width: number, height: number, bitrate: number, fps: number) {
   // The recorder films its own canvas, so the frame handed over can be any canvas. The film canvas is kept in memory,
   // not on the graphics card, and sits in the page (too small and faint to see): a browser may film neither a canvas
   // that is nowhere in the page nor one it would have to read back from the card.
@@ -216,8 +216,10 @@ function canvasRecorder(mime: string, width: number, height: number, bitrate: nu
   film.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none;z-index:-1';
   document.body.appendChild(film);
   const ctx = film.getContext('2d', { willReadFrequently: true })!;
-  const stream = (film as HTMLCanvasElement & { captureStream(fps?: number): MediaStream }).captureStream(0);
-  const track = stream.getVideoTracks()[0] as MediaStreamTrack & { requestFrame?: () => void };
+  // The canvas is filmed at a fixed rate, and each frame is held on it for one frame's length. (A stream of rate 0 fed
+  // frame by frame with requestFrame gives an empty file in Chrome and Edge on Windows; a fixed rate works there.)
+  const stream = (film as HTMLCanvasElement & { captureStream(fps?: number): MediaStream }).captureStream(fps);
+  const track = stream.getVideoTracks()[0];
   const parts: Blob[] = [];
   let made = 0;
   let failed: Error | null = null;
@@ -236,16 +238,17 @@ function canvasRecorder(mime: string, width: number, height: number, bitrate: nu
     film.remove();
   };
   return {
-    /** Put a frame on the film and let the recorder see it for `ms`. */
+    /** Put a frame on the film and let the recorder see it for `ms`, at least one frame's length of the stream. */
     async frame(source: CanvasImageSource, ms: number, pacing: Pacing) {
       if (failed) throw failed;
-      ctx.drawImage(source, 0, 0, width, height);
       if (!started) {
         // Pieces are asked for as the clip goes, so the file does not have to arrive all at once at the end.
         rec.start(250);
         started = true;
       } else if (rec.state === 'paused') rec.resume();
-      track.requestFrame?.();
+      // Drawn once the recorder runs: the stream takes a frame when the canvas changes, and one taken while the
+      // recorder is paused is lost.
+      ctx.drawImage(source, 0, 0, width, height);
       await wait(ms);
       if (pacing === 'paced' && rec.state === 'recording') rec.pause();
     },
@@ -292,7 +295,7 @@ function canvasRecorder(mime: string, width: number, height: number, bitrate: nu
 async function trial(mime: string, pacing: Pacing): Promise<boolean> {
   let r: ReturnType<typeof canvasRecorder> | null = null;
   try {
-    r = canvasRecorder(mime, 96, 64, 400_000);
+    r = canvasRecorder(mime, 96, 64, 400_000, 20);
     const card = document.createElement('canvas');
     card.width = 96;
     card.height = 64;
@@ -331,7 +334,7 @@ export function recorderPacing(mime: string): Promise<Pacing | null> {
 async function mediaRecorderSink(format: 'webm' | 'mp4', mime: string, s: VideoSpec): Promise<FrameSink> {
   const pacing = await recorderPacing(mime);
   if (!pacing) throw new EmptyRecording(format, 'cannot make a file');
-  const r = canvasRecorder(mime, s.width, s.height, videoBitrate(s.width, s.height, s.fps));
+  const r = canvasRecorder(mime, s.width, s.height, videoBitrate(s.width, s.height, s.fps), s.fps);
   const frameMs = 1000 / s.fps;
   return {
     add: (canvas) => r.frame(canvas, frameMs, pacing),

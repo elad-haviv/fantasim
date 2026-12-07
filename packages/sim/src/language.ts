@@ -184,6 +184,9 @@ export function spell(lang: Language, w: string): string {
   return out;
 }
 
+/** Words that would read as English inside a name ("Lera The"), so a made word never is one. */
+const ENGLISH_SMALL = new Set(['the', 'of', 'and', 'a', 'an', 'to', 'in', 'on', 'at', 'by', 'or', 'is', 'it', 'as', 'be', 'no', 'so', 'he', 'she', 'we', 'me', 'my', 'us', 'up']);
+
 export const cap = (s: string): string => s.charAt(0).toUpperCase() + s.slice(1);
 const banned = (written: string): boolean => {
   const w = written.toLowerCase().replace(/[^a-z]/g, '');
@@ -450,7 +453,7 @@ function clean(lang: Language, key: string, make: (k: string) => Named): Named {
     const n = make(t ? `${key}#${t}` : key);
     last = n;
     const words = n.word.split(' ');
-    if (!banned(n.word) && words.every((w) => w.length <= 10) && n.word.length <= 16 && n.word.replace(/ /g, '').length >= 3) return n;
+    if (!banned(n.word) && words.every((w) => w.length <= 10 && !ENGLISH_SMALL.has(w.toLowerCase())) && n.word.length <= 16 && n.word.replace(/ /g, '').length >= 3) return n;
   }
   return last!;
 }

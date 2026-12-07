@@ -3,6 +3,7 @@ import { lonLatToXYZ, startsOf, type PeopleDef, type SimSettings } from '@fantas
 import type { History } from '@fantasim/sim';
 import { nearestCell, type Terrain } from '@fantasim/terrain';
 import type { StartPoint } from './drawStarts';
+import type { Placing } from './useHistory';
 
 type Land = Pick<Terrain, 'mesh' | 'elev'>;
 
@@ -33,7 +34,7 @@ export function startRefusal(T: Land, cell: number, peoples: PeopleDef[], slot: 
  * A marker for each starting people: where the user put it, or, for one left to the simulator, where the history
  * on show started it (none before a run).
  */
-export function startPoints(sim: SimSettings, history: History | null, placing: number | null): StartPoint[] {
+export function startPoints(sim: SimSettings, history: History | null, placing: Placing | null): StartPoint[] {
   const out: StartPoint[] = [];
   startsOf(sim).forEach((p, slot) => {
     const label = String(slot + 1), active = placing === slot;

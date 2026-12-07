@@ -6,7 +6,7 @@
 import { keyed } from './rng';
 
 /** Bump when the same inputs would give a different history. Recorded in the world file as `simulator`. */
-export const SIMULATOR_VERSION = 'history-3';
+export const SIMULATOR_VERSION = 'history-4';
 
 /** One starting people. Deliberately small and species-neutral: it says how they live, not what they are. */
 export interface PeopleDef {
@@ -212,6 +212,16 @@ export function withAuthored(sim: SimSettings, item: Authored): SimSettings {
   return { ...sim, authored: [...rest, item] };
 }
 
+/** An authored item before it has an id. */
+export type NewAuthored = Authored extends infer A ? (A extends Authored ? Omit<A, 'id'> : never) : never;
+
+/** The settings with a new pin, lock or note, given an id of its own (`pin-N` for a pin, `lock-N` for a lock or note). */
+export function addAuthored(sim: SimSettings, item: NewAuthored): SimSettings {
+  const seen = new Set(sim.authored.map((a) => a.id));
+  const prefix = item.kind === 'settlement' || item.kind === 'protect' ? 'pin' : 'lock';
+  return withAuthored(sim, { ...item, id: takeId('', prefix, seen) } as Authored);
+}
+
 /** The settings without the authored item of this id. */
 export function withoutAuthored(sim: SimSettings, id: string): SimSettings {
   return { ...sim, authored: sim.authored.filter((a) => a.id !== id) };
@@ -267,8 +277,9 @@ export function addStart(sim: SimSettings, def: Partial<Omit<PeopleDef, 'id'>> =
 /** The settings without the starting people in this slot. The others keep their definitions. */
 export function withoutStart(sim: SimSettings, slot: number): SimSettings {
   if (slot < 0 || slot >= sim.peoples) return sim;
-  // The made-up peoples after it would otherwise shift into other slots and become other peoples.
-  const starts = slot < sim.starts.length ? sim.starts.slice() : defined(sim, slot);
+  // The made-up peoples after it would otherwise shift into lower slots and be made up again as other peoples,
+  // so every people up to the last is written down first.
+  const starts = defined(sim, sim.peoples - 1);
   starts.splice(slot, 1);
   return { ...sim, peoples: sim.peoples - 1, starts };
 }

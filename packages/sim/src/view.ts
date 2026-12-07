@@ -48,12 +48,30 @@ function spanAt(names: NameSpan[], year: number): string {
 }
 
 /**
+ * A locked name as it reads in a year. A person's lock stands for the name before any epithet: the epithet the
+ * history gave them still joins it from the year after it was earned, as it does without a lock, so the sentence
+ * that gives the epithet ("is remembered as [[p:..]] the Lawgiver") does not read it twice. A lock that was taken
+ * from a name that already carried the epithet is read without it.
+ */
+export function lockedAt(h: History, id: string, year = Infinity): string | undefined {
+  const locked = h.renames[id];
+  if (!locked) return undefined;
+  const ref = h.index[id];
+  if (!ref || ref.kind !== 'person') return locked;
+  const p = h.people[ref.idx];
+  if (!p.epithet) return locked;
+  const tail = ' ' + p.epithet;
+  const base = locked.length > tail.length && locked.endsWith(tail) ? locked.slice(0, -tail.length) : locked;
+  return p.epithetYear !== null && year > p.epithetYear ? base + tail : base;
+}
+
+/**
  * What an entity was called in a year (its latest name if no year is given). A locked name
  * from the user wins in every year. Names that are built on other names ("the Ruins of ...")
  * follow those through renames too.
  */
 export function nameOf(h: History, id: string, year = Infinity, depth = 0): string {
-  const locked = h.renames[id];
+  const locked = lockedAt(h, id, year);
   if (locked) return locked;
   const e = entityOf(h, id);
   if (!e) return id;
@@ -248,7 +266,7 @@ export function viewAt(h: History, year: number): YearView {
     const st = home >= 0 && alive[home] ? stOf[home] : -1;
     const role = roleAt(p, year);
     view.people.push({
-      id: p.id, idx: p.idx, name: h.renames[p.id] || spanAt(p.names, year), female: p.female, age: year - p.born, role: role ? role.role : null,
+      id: p.id, idx: p.idx, name: lockedAt(h, p.id, year) || spanAt(p.names, year), female: p.female, age: year - p.born, role: role ? role.role : null,
       title: titleAt(h, p, year, role), home: home >= 0 && alive[home] ? S[home].id : null, state: st >= 0 ? h.states[st].id : null,
       family: p.family, epithet: p.epithetYear !== null && p.epithetYear < year ? p.epithet : null,
     });
@@ -335,7 +353,7 @@ export function roleAt(p: Person, year: number): RoleSpan | null {
 /** How to call a person in a year: "Queen", "Heir", "Leader", "Daughter of Asha". */
 /** A person's name in a year, without the general lookup: their names hold no other names. */
 function personName(h: History, id: string, year: number): string {
-  return h.renames[id] || spanAt(h.people[h.index[id].idx].names, year);
+  return lockedAt(h, id, year) || spanAt(h.people[h.index[id].idx].names, year);
 }
 export function titleAt(h: History, p: Person, year: number, role: RoleSpan | null = roleAt(p, year)): string {
   if (role) {

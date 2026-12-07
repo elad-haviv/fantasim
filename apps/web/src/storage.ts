@@ -54,8 +54,16 @@ function put(db: IDBDatabase, text: string): Promise<void> {
 /**
  * Keep the world being worked on, so a reload picks up where you left off.
  */
-export function autosave(world: WorldFile): Promise<void> {
-  return keep(serializeWorld(world));
+export function autosave(world: WorldFile, keepSimulator = false): Promise<void> {
+  return keep(autosaveText(world, keepSimulator));
+}
+
+/**
+ * The text an autosave keeps. With `keepSimulator` the world keeps the simulator version it was opened with (one
+ * whose history has not been run again here), so after a reload it still says it was made with an older one.
+ */
+export function autosaveText(world: WorldFile, keepSimulator: boolean): string {
+  return keepSimulator && world.simulator ? serializeWorld(world, new Date(), world.simulator) : serializeWorld(world);
 }
 
 function keep(text: string): Promise<void> {
@@ -82,8 +90,8 @@ function keep(text: string): Promise<void> {
  * under way when the page goes, so the world is also set aside where writing takes no time at all, and the next
  * visit picks it up from there. (A world too big for that, with large pictures in it, has only the database write.)
  */
-export function autosaveNow(world: WorldFile): void {
-  const text = serializeWorld(world);
+export function autosaveNow(world: WorldFile, keepSimulator = false): void {
+  const text = autosaveText(world, keepSimulator);
   try {
     localStorage.setItem(PENDING, text);
   } catch {

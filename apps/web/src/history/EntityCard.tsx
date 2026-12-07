@@ -23,6 +23,9 @@ export interface Links {
 /** A row of a card: a label and a value. With `to` the whole value links to that thing; with `links` each name in it does. */
 export type Row = [label: string, value: ReactNode, to?: string, links?: Links];
 
+/** The states a state is at war with: each name opens that state's card. */
+const atWarRow = (names: { text: string; id: string }[]): Row => ['At war with', names.map((x) => x.text).join(', '), undefined, { names }];
+
 /** The facts of one thing in one year, as rows of a label and a value. A value that names another thing links to it. */
 export function factsOf(history: History | null, view: YearView, id: string): { title: string; kind: string; rows: Row[]; place: { lon: number; lat: number } | null } | null {
   const name = (other: string | null): [string, string | undefined] => {
@@ -54,7 +57,7 @@ export function factsOf(history: History | null, view: YearView, id: string): { 
         link('Capital', st.capital),
         ['People', `${n(st.pop)} in ${n(st.settlements)} ${st.settlements === 1 ? 'settlement' : 'settlements'}`],
         link('Culture', st.culture), link('Faith', st.faith),
-        ...(st.atWar.length ? [['At war with', st.atWar.map((w) => cap(name(w)[0])).join(', ')] as [string, ReactNode]] : []),
+        ...(st.atWar.length ? [atWarRow(st.atWar.map((w) => ({ text: cap(name(w)[0]), id: w })))] : []),
       ],
     };
   }

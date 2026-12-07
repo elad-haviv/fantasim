@@ -1,6 +1,6 @@
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld, simulatorChanged, cleanSim, simOf, startsOf, withSim, withStart,
+  APP_VERSION, GENERATOR_VERSION, KIND_LABELS, WorldFileError, currentRef, findBody, findSystem, generatorChanged, newWorld, simulatorChanged, addAuthored, cleanSim, simOf, startsOf, withSim, withStart,
   packStack, readWorld, rerollSeed, selectBody, skyFacts, withBody, type Body, type WorldFile,
 } from '@fantasim/core';
 import type { MapStyle, Overlay as RenderOverlay, Projection, View } from '@fantasim/render';
@@ -249,7 +249,8 @@ export function App() {
             ...(olderSim ? ['This world was made with an older history simulator; running history again may tell a different story.'] : []),
             'Undo brings the last world back.',
           ].join(' '),
-          changed || olderSim,
+          // Lost pictures or cut lists are a warning too, kept on screen as long as the others.
+          changed || olderSim || warnings.length > 0,
         );
       } catch (err) {
         // No file was opened when the world kept from the last visit turns out to be unreadable: say what happened instead.
@@ -269,19 +270,25 @@ export function App() {
   }, [openText]);
   // The world is kept a moment after each change. `unsaved` is the change still waiting for that moment.
   const unsaved = useRef<WorldFile | null>(null);
+  // A world made with an older simulator says so until its history has been run again here (`rerun` names the
+  // world, by its creation time, whose history was). Until then the autosave keeps the older version too.
+  const [rerun, setRerun] = useState<string | null>(null);
+  const rerunNow = useRef(rerun);
+  rerunNow.current = rerun;
   const flush = useCallback((leaving: boolean) => {
     const w = unsaved.current;
     if (!w) return;
     unsaved.current = null;
-    if (leaving) autosaveNow(w);
-    else autosave(w).catch(() => undefined);
+    const older = simulatorChanged(w) && rerunNow.current !== w.created;
+    if (leaving) autosaveNow(w, older);
+    else autosave(w, older).catch(() => undefined);
   }, []);
   useEffect(() => {
     if (!loaded) return;
     unsaved.current = world;
     const id = setTimeout(() => flush(false), 600);
     return () => clearTimeout(id);
-  }, [world, loaded, flush]);
+  }, [world, loaded, flush, rerun]);
   // Leaving the page (a reload, a closed tab, another app on a phone) must not lose the change that was waiting.
   useEffect(() => {
     const onLeave = () => flush(true);
@@ -337,8 +344,6 @@ export function App() {
   // The history of this planet: run in a worker when asked for, read from here by the whole app.
   const prefsNow = useRef(prefs);
   prefsNow.current = prefs;
-  // A world made with an older simulator says so until its history has been run again here.
-  const [rerun, setRerun] = useState<string | null>(null);
   const olderSim = simulatorChanged(world) && rerun !== world.created ? (world.simulator ?? null) : null;
   const createdNow = useRef(world.created);
   createdNow.current = world.created;
@@ -486,9 +491,20 @@ export function App() {
   // Where the starting peoples begin, marked on the map while the History section is open or one is being placed.
   const placeStart = useCallback(
     (lon: number, lat: number, cell: number) => {
-      const slot = H.placing, T = H.terrain ?? terrain;
-      if (slot === null || !T) return;
+      const what = H.placing, T = H.terrain ?? terrain;
+      if (what === null || !T) return;
       const sim = cleanSim(simOf(body), body.seed);
+      if (typeof what !== 'number') {
+        // A settlement pin: it stands on the spot clicked, from its year on.
+        if (cell < 0 || cell >= T.mesh.n) return say('That spot is off the planet.', true);
+        if (!(T.elev[cell] > 0)) return say('That spot is under the sea. A settlement has to stand on land.', true);
+        changeBody(withSim(body, cleanSim(addAuthored(sim, { kind: 'settlement', year: what.year, lon, lat, name: what.name }), body.seed)));
+        H.setPlacing(null);
+        return say(`${what.name ? `“${what.name}”` : 'A settlement'} will stand here from year ${what.year}. Run history again to see it.`);
+      }
+      const slot = what;
+      // The people may have been removed since placing began.
+      if (slot >= startsOf(sim).length) return H.setPlacing(null);
       const refuse = startRefusal(T, cell, startsOf(sim), slot);
       if (refuse) return say(refuse, true);
       changeBody(withSim(body, cleanSim(withStart(sim, slot, { lon, lat }), body.seed)));
@@ -497,6 +513,22 @@ export function App() {
     },
     [H, terrain, body, changeBody, say],
   );
+  // Placing belongs to the map: in another workspace it stops, so it holds no keys or clicks there.
+  const { setPlacing: setPlacingNow } = H;
+  useEffect(() => {
+    if (prefs.workspace !== 'map') setPlacingNow(null);
+  }, [prefs.workspace, setPlacingNow]);
+  // One map tool at a time: a mark tool stops placing, and placing goes back to the select tool.
+  const { tool: markTool, setTool: setMarkTool } = marks;
+  useEffect(() => {
+    if (markTool !== 'select') setPlacingNow(null);
+  }, [markTool, setPlacingNow]);
+  const placingNow = H.placing !== null;
+  useEffect(() => {
+    if (placingNow) setMarkTool('select');
+    // Only when placing begins: the tool is read, not followed.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [placingNow]);
   const showStarts = (H.showStarts && prefs.panel && prefs.side === 'body' && universeNode === null) || H.placing !== null;
   const mapStarts = useMemo<MapStarts | null>(
     () => (showStarts ? { points: startPoints(cleanSim(simOf(body), body.seed), H.status === 'ready' ? H.history : null, H.placing), placing: H.placing !== null, onPlace: placeStart } : null),

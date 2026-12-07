@@ -23,10 +23,8 @@ export function authoredText(a: Authored, name: (id: string) => string | null): 
       return `Settlement pin: ${a.name ? `“${a.name}”` : 'a settlement'} from year ${a.year}, at ${placeText(a.lon, a.lat)}`;
     case 'protect':
       return `Protection: ${name(a.state) ?? `the state ${a.state}`} is not conquered before year ${a.until}`;
-    case 'rename': {
-      const kind = a.target.startsWith('st:') ? 'State' : a.target.startsWith('s:') ? 'Settlement' : a.target.startsWith('p:') ? 'Person' : 'Entry';
-      return `Name lock: ${kind.toLowerCase() === 'entry' ? 'an entry' : `a ${kind.toLowerCase()}`} is always called “${a.name}”`;
-    }
+    case 'rename':
+      return `Name lock: ${lockKind(a.target)} is always called “${a.name}”`;
     case 'note':
       return `Chronicle note, year ${a.year}: “${a.text.length > 70 ? a.text.slice(0, 69) + '…' : a.text}”`;
   }
@@ -48,5 +46,33 @@ export function brokenLines(pins: PinStatus[], authored: Authored[], peopleName:
   return out;
 }
 
-/** Which kinds of entity can be renamed and have their name locked from a card. */
-export const canLockName = (id: string): boolean => id.startsWith('s:') || id.startsWith('st:') || id.startsWith('p:');
+/** The kinds of entity a name can be locked on, by the start of their ids, and how to speak of one. */
+const LOCKABLE: [prefix: string, words: string][] = [
+  ['st:', 'a state'],
+  ['s:', 'a settlement'],
+  ['p:', 'a person'],
+  ['c:', 'a people'],
+  ['f:', 'a faith'],
+  ['h:', 'a house'],
+  ['d:', 'a discovery'],
+  ['w:', 'a war'],
+  ['lm:', 'a landmark'],
+];
+
+/** "a state", "a faith": what a name lock is on, from the id it names. */
+export function lockKind(id: string): string {
+  return LOCKABLE.find(([prefix]) => id.startsWith(prefix))?.[1] ?? 'an entry';
+}
+
+/** Which kinds of entity can be renamed and have their name locked: everything the history names. */
+export const canLockName = (id: string): boolean => LOCKABLE.some(([prefix]) => id.startsWith(prefix));
+
+/**
+ * What is being placed after the starting people in `removed` is taken out of the list: placing it stops, and
+ * placing a people further down follows it to its new place in the list. A settlement pin is not affected.
+ */
+export function placingAfterRemove<P>(placing: number | P | null, removed: number): number | P | null {
+  if (typeof placing !== 'number') return placing;
+  if (placing === removed) return null;
+  return placing > removed ? placing - 1 : placing;
+}

@@ -118,7 +118,7 @@ export function Drawer(p: DrawerProps) {
   const year = view.year;
   const kind = kindOf(h, id);
   if (!kind) return null;
-  const { status, facts } = entityFacts(h, id, view);
+  const { status, facts } = entityFacts(h, id, view, p.upTo ?? null);
   const cut = p.upTo ?? Infinity;
   const story = entityTimeline(h, id).filter((m) => m.year <= cut);
   const rulers = kind === 'state' ? rulersOf(h, id).filter((r) => r.from <= cut) : [];

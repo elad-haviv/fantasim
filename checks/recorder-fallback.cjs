@@ -89,6 +89,24 @@ async function record(page, format) {
   }
   check(real.errors.length === 0, 'no page errors with the real recorder' + (real.errors.length ? ': ' + real.errors.join('; ') : ''));
 
+  // 1b. The canvas is filmed at a fixed frame rate: a stream of rate 0 fed with requestFrame gives an empty file in
+  // Chrome and Edge on Windows (#77).
+  const rated = await openApp(browser, () => {
+    const real = HTMLCanvasElement.prototype.captureStream;
+    window.__rates = [];
+    HTMLCanvasElement.prototype.captureStream = function (fps) {
+      window.__rates.push(fps);
+      return real.call(this, fps);
+    };
+  });
+  if (kinds.webm) {
+    const r = await record(rated.page, 'webm');
+    const rates = await rated.page.evaluate(() => window.__rates);
+    check(rates.length > 0 && rates.every((f) => typeof f === 'number' && f > 0), `the recorder films at a fixed rate (${rates.join(', ')})`);
+    check(!r.failed && r.bytes > 1000, `webm at a fixed rate gives a file (${r.failed || r.bytes + ' bytes'})`);
+  }
+  check(rated.errors.length === 0, 'no page errors at a fixed rate' + (rated.errors.length ? ': ' + rated.errors.join('; ') : ''));
+
   // 2. A recorder that says it can record and then hands back nothing.
   const mute = await openApp(browser, () => {
     class Mute {
