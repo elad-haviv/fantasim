@@ -104,7 +104,21 @@ export function EntryView(p: EntryViewProps) {
       </div>
       <div className="lore-tabpanel" id="lore-tabpanel" role="tabpanel" aria-labelledby={`lore-tab-${p.tab}`}>
         {p.tab === 'article' && <Article {...p} link={link} later={later} />}
-        {p.tab === 'chronicle' && <ChronicleTab e={e} index={index} history={history} later={later} onSelect={p.onSelect} onYear={H.setYear} />}
+        {p.tab === 'chronicle' && (
+          <ChronicleTab
+            e={e}
+            index={index}
+            history={history}
+            later={later}
+            onSelect={p.onSelect}
+            onYear={H.setYear}
+            onPlace={(at, y) => {
+              // Clicking where a line happened flies the map there, at that year.
+              H.setYear(y);
+              H.focusOnMap(at, { zoom: 3 });
+            }}
+          />
+        )}
         {p.tab === 'relations' && <Relations e={e} index={index} history={history} later={later} onSelect={p.onSelect} onYear={H.setYear} />}
       </div>
     </article>
@@ -521,7 +535,15 @@ function Linked({ line, here, onSelect }: { line: ChronicleLine; here: string; o
   );
 }
 
-function ChronicleTab({ e, index, history, later, onSelect, onYear }: { e: LoreEntry; index: LoreIndex; history: History | null; later: boolean; onSelect: (id: string) => void; onYear: (y: number) => void }) {
+function ChronicleTab({ e, index, history, later, onSelect, onYear, onPlace }: {
+  e: LoreEntry;
+  index: LoreIndex;
+  history: History | null;
+  later: boolean;
+  onSelect: (id: string) => void;
+  onYear: (y: number) => void;
+  onPlace: (at: { lon: number; lat: number }, year: number) => void;
+}) {
   const lines = useMemo(() => index.chronicle(e.id), [index, e.id]);
   if (later) return <p className="lore-quiet">Its story begins after year {index.year}.</p>;
   if (!lines.length) {
@@ -545,6 +567,13 @@ function ChronicleTab({ e, index, history, later, onSelect, onYear }: { e: LoreE
           <span>
             <Linked line={l} here={e.id} onSelect={onSelect} />
           </span>
+          {l.at ? (
+            <button type="button" className="lore-chron-map" onClick={() => onPlace(l.at!, l.year)} title={`Fly the map to where this happened, in year ${l.year}`}>
+              Map
+            </button>
+          ) : (
+            <span />
+          )}
         </li>
       ))}
     </ol>

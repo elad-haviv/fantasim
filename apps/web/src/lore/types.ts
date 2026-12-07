@@ -84,6 +84,8 @@ export interface ChronicleLine {
   refs: string[];
   /** The line in pieces: plain text, and the names as the event recorded them, each with the id it stands for. */
   parts?: { text: string; id?: string }[];
+  /** Where it happened, if it has a place. */
+  at?: { lon: number; lat: number } | null;
 }
 
 export interface LoreIndex {

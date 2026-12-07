@@ -446,6 +446,7 @@ export function Lore(props: LoreProps) {
           onEdit={edit}
           onLore={setLore}
           onFold={() => setPrefs({ side: false })}
+          onOpenInMap={props.onOpenInMap}
           say={say}
         />
       ) : (

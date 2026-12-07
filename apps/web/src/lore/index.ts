@@ -581,7 +581,7 @@ export function buildLoreIndex(world: WorldFile, history: History | null, year: 
     for (const i of sim.events.of(id)) {
       const ev = history.events[i];
       if (ev.year > year) break;
-      out.push({ year: ev.year, text: eventText(history, ev), refs: idsOf(ev).filter((x) => x !== id), parts: eventPartsOf(history, ev) });
+      out.push({ year: ev.year, text: eventText(history, ev), refs: idsOf(ev).filter((x) => x !== id), parts: eventPartsOf(history, ev), at: ev.cell >= 0 ? { lon: ev.lon, lat: ev.lat } : null });
     }
     return out;
   };
