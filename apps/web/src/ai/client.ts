@@ -1,6 +1,7 @@
 /**
  * One call to Claude, straight from the browser with the user's own key (the official SDK, with
- * `dangerouslyAllowBrowser`, which sends the `anthropic-dangerous-direct-browser-access` header).
+ * `dangerouslyAllowBrowser`, which sends the `anthropic-dangerous-direct-browser-access` header). No other
+ * credential is ever used: `authToken` is set to null so nothing from an environment can slip in.
  * The SDK is loaded only when a call is made, so the app does not carry it until the AI is used.
  *
  * With a JSON schema the reply is structured output (`output_config.format`) and comes back
@@ -42,7 +43,7 @@ const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-sonnet-5-5', 'claude
 export async function callClaude<T = unknown>(o: CallOptions): Promise<CallResult<T>> {
   if (!o.key.trim()) throw new AiError('Add your Anthropic key in the settings first.', 'no-key');
   const { default: Anthropic } = await import('@anthropic-ai/sdk');
-  const client = new Anthropic({ apiKey: o.key.trim(), dangerouslyAllowBrowser: true, maxRetries: 1, ...(o.fetch ? { fetch: o.fetch } : {}) });
+  const client = new Anthropic({ apiKey: o.key.trim(), authToken: null, dangerouslyAllowBrowser: true, maxRetries: 1, ...(o.fetch ? { fetch: o.fetch } : {}) });
   try {
     const res = await client.beta.messages.create(
       {

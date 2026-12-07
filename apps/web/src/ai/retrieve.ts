@@ -110,10 +110,10 @@ export function normalise(s: string): string {
     .trim();
 }
 
-/** True if `quote` appears in `source` word for word (after white space is evened out). Very short quotes do not count. */
+/** True if `quote` appears in `source` word for word (after white space is evened out). Quotes under three words do not count. */
 export function quoteFound(quote: string, source: string): boolean {
   const q = normalise(quote).replace(/^["']|["']$/g, '').replace(/\.{3}$/, '').trim();
-  if (q.length < 8) return false;
+  if (q.length < 8 || q.split(' ').length < 3) return false;
   return normalise(source).includes(q);
 }
 
