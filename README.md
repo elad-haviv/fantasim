@@ -157,7 +157,17 @@ The table is in `packages/sim/src/index.ts`.
 state is not conquered before year N". The engine makes it true, and when it cannot (the site is under the sea), the
 run goes on and `history.pins` reports the pin as broken with the reason. A lock fixes a fact: a rename, which reaches
 every sentence because the chronicle writes names as ids, or a note of your own in the chronicle. After an edit the
-history is made again from the start (a rename needs no rerun).
+history is made again from the start (a rename needs no rerun). `history.pins` also lists every starting people with
+the culture it became.
+
+**In the app.** The History section of the Planet panel lists the starting peoples: name each one, add or remove
+them, and use Place on map to click where one starts (the sea, and a spot beside another people, are refused; a small
+flag marks each start). Advanced mode adds each people's growth, climate and seafaring, the caps on people tracked
+by name, and a Pins and locks list with Remove, with a line for each pin the last run could not keep. Rename and Lock
+name are on the card and the Narrative entry of a settlement, a state or a person, and take effect without a rerun.
+A world saved by an older simulator says so when opened and in the History section, and is never run again by
+itself. The finished histories of the last four planets visited are kept in memory, so switching planets in the
+Universe browser and back does not lose one.
 
 **Output.** A `History` is plain data: the event log (year, kind, the ids involved, place, a sentence, an importance
 from 0 to 100), a record for every settlement, state, culture, faith, person, house, discovery, war and landmark with compact timelines
