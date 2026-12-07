@@ -25,6 +25,8 @@ export interface NarrativeProps {
   stale?: 'land' | 'settings' | null;
   /** Run the history again from the start, or null when it cannot be run just now. */
   onRun?: (() => void) | null;
+  /** Open an entry in the Lore workspace. */
+  onOpenInLore?: (id: string) => void;
 }
 
 interface Prefs {
@@ -67,7 +69,7 @@ const CAST_CAP = 60;
 const hueColor = (hue: number) => `hsl(${Math.round(hue * 360)} 48% 40%)`;
 
 /** The Narrative workspace: the chronicle as a scrolling annal, with the cast, followed threads, what changed and the numbers over time beside it. */
-export function Narrative({ history, year, onYear, onShowOnMap, running, stale = null, onRun = null }: NarrativeProps) {
+export function Narrative({ history, year, onYear, onShowOnMap, running, stale = null, onRun = null, onOpenInLore }: NarrativeProps) {
   const [prefs, setPrefs] = useState<Prefs>(() => {
     const p = loadJson(PREFS_KEY, DEFAULT_PREFS);
     return { ...p, size: ([0, 1, 2] as const).includes(p.size) ? p.size : 0, zoom: ZOOMS.includes(p.zoom) ? p.zoom : 'years', cast: CAST_MODES.includes(p.cast) ? p.cast : 'rulers', sideW: Math.max(SIDE_MIN, Math.min(SIDE_MAX, Number(p.sideW) || 340)) };
@@ -101,7 +103,7 @@ export function Narrative({ history, year, onYear, onShowOnMap, running, stale =
           </button>
         </div>
       )}
-      <Loaded history={history} year={year} onYear={onYear} onShowOnMap={onShowOnMap} running={running} prefs={prefs} set={set} />
+      <Loaded history={history} year={year} onYear={onYear} onShowOnMap={onShowOnMap} running={running} prefs={prefs} set={set} onOpenInLore={onOpenInLore} />
     </div>
   );
 }
@@ -112,7 +114,7 @@ interface LoadedProps extends Omit<NarrativeProps, 'history' | 'terrain'> {
   set: (patch: Partial<Prefs>) => void;
 }
 
-function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs, set }: LoadedProps) {
+function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs, set, onOpenInLore }: LoadedProps) {
   const year = Math.round(Math.max(h.startYear, Math.min(h.year, yearIn)));
   const followKey = `fantasim.narrative.follows:${h.settings.seed}:${h.cells}`;
   const [follows, setFollows] = useState<string[]>(() => loadJson<{ ids: string[] }>(followKey, { ids: [] }).ids.filter((id) => typeof id === 'string'));
@@ -500,6 +502,7 @@ function Loaded({ history: h, year: yearIn, onYear, onShowOnMap, running, prefs,
             onShowOnMap={showEntity}
             onYear={onYear}
             canShowOnMap={cellOf(h, open, year) >= 0}
+            onOpenInLore={onOpenInLore}
           />
         )}
       </div>

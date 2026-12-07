@@ -25,6 +25,8 @@ export interface DrawerProps {
   onShowOnMap: (id: string) => void;
   onYear: (y: number) => void;
   canShowOnMap: boolean;
+  /** Open this entry in the Lore workspace; absent where there is no Lore workspace. */
+  onOpenInLore?: (id: string) => void;
 }
 
 const SHOWN = 8;
@@ -179,7 +181,7 @@ export function Drawer(p: DrawerProps) {
           <button type="button" onClick={() => p.onShowOnMap(id)} disabled={!p.canShowOnMap} title={p.canShowOnMap ? 'Show where this is on the map' : 'This entry has no place on the map'}>
             Show on map
           </button>
-          <button type="button" disabled title="The Lore workspace comes in a later milestone">
+          <button type="button" disabled={!p.onOpenInLore} onClick={() => p.onOpenInLore?.(id)} title="Open its entry in the encyclopaedia (Lore)">
             Open in Lore
           </button>
         </div>
