@@ -19,14 +19,15 @@ const pickSentence = (text: string, n = 0): string => {
 };
 
 function entriesOf(user: string): { id: string; text: string; title: string }[] {
+  // Each entry's text, as the request gave it.
   return [...user.matchAll(/<entry id="([^"]+)">\n([\s\S]*?)\n<\/entry>/g)].map((m) => ({ id: m[1], text: m[2], title: /Title: (.*)/.exec(m[2])?.[1] ?? m[1] }));
 }
 
 /** The JSON (or text) the fake model replies with, by task. */
 function reply(task: string, system: string, user: string): unknown {
   const es = entriesOf(user);
-  const summary = (e: { text: string }) => /Summary: (.*)/.exec(e.text)?.[1] ?? e.text;
-  const quote = (e: { text: string }, n = 0) => pickSentence(summary(e), n).replace(/[.!?]$/, '');
+  const summary = (e: { text: string; title: string }) => /Summary: (.*)/.exec(e.text)?.[1] ?? /Article:\n([^\n]*)/.exec(e.text)?.[1] ?? e.title;
+  const quote = (e: { text: string; title: string }, n = 0) => pickSentence(summary(e), n).replace(/[.!?]$/, '');
   const a = es[0], b = es[1] ?? es[0];
   switch (task) {
     case 'ask':
@@ -44,7 +45,7 @@ function reply(task: string, system: string, user: string): unknown {
       const id = /entry under review \(id ([^)]+)\)/.exec(system)?.[1] ?? a?.id ?? '';
       const own = es.find((e) => e.id === id) ?? a;
       const other = es.find((e) => e.id !== id) ?? b;
-      const article = /Article:\n([\s\S]*?)(?:\nChronicle:|$)/.exec(own?.text ?? '')?.[1] ?? summary(own ?? { text: '' });
+      const article = /Article:\n([\s\S]*?)(?:\nChronicle:|$)/.exec(own?.text ?? '')?.[1] ?? summary(own ?? { text: '', title: '' });
       return {
         notes: [
           { kind: 'contradiction', text: `This may not fit what ${other?.title} says.`, passage: pickSentence(article, 0).replace(/[.!?]$/, ''), sources: other ? [{ entry_id: other.id, quote: quote(other) }] : [] },

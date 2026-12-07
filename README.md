@@ -141,6 +141,16 @@ forest, the named seas) and the history (battlefields, ruins, holy sites, wonder
 first town, city, state, war, empire, schism and so on, and the small ones too: the first grave, the first wedding
 between two houses, the first time a leader was challenged at the fire, each discovery.
 
+**Languages.** Each first people has a generated language (`language.ts`): a set of consonants and vowels, a
+syllable shape, a few spelling habits (k written c, sh written sch, a final i written y), and 128 root words
+with English meanings (water, hill, iron, king, wolf, old, holy...). Every town, person, people, realm, house, faith
+and natural landmark is named by putting roots together, so each name means something: `meaningOf(history, id)` gives
+the word, its meaning and its roots ("Finifo", 'green wall'). A daughter people keeps its parent's words through two
+or three sound changes of its own (t between vowels becomes d, a final vowel is lost, th becomes t) and a few new
+coinages, so related peoples sound related. `languageOf(history, cultureId)` describes a language for its
+encyclopaedia entry: how it sounds, its letters, syllable shape, spelling, sound changes, sample words and names. The
+land's own seas, peaks and forests are named in an older tongue that belongs to no people. Simulator `history-3`.
+
 **Keyed randomness.** No draw comes from a running sequence. Each is a hash of the seed and what the draw is about
 (the entity's id, the year, the question), so the same inputs give the same history byte for byte, running to 600 at
 once equals running to 300 and then to 600, and an edit in one place leaves far-off places alone until its effects
@@ -195,8 +205,7 @@ history.events.slice(0, view.eventCount).map((e) => eventText(history, e));
 Measured in Node on a 40,000-cell Continents planet with four peoples: 2,000 years in about 1.3 to 1.7 seconds (it
 was 0.7 to 1.0 before people were tracked), and a year's view in about 1.6 ms once warm.
 
-Not in this engine yet: languages (names come from a simple
-sound per culture in `names.ts`, made to be replaced), soft pins, baking an era, and reruns that start from the year
+Not in this engine yet: soft pins, baking an era, and reruns that start from the year
 of the edit instead of from the start.
 
 ## The universe
