@@ -9,7 +9,7 @@ import { Markdown, type LinkTarget } from './Markdown';
 import { KIND_WORD, begunBy } from './index';
 import { relationGroups, suggest, yearsText } from './model';
 import type { LoreEntry, LoreIndex } from './types';
-import { completeLink, openLinkAt } from './wikilinks';
+import { completeLink, fold, openLinkAt } from './wikilinks';
 
 type Patch = Partial<Omit<LoreRecord, 'id' | 'body' | 'created'>>;
 
@@ -232,7 +232,9 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
   };
   const choose = (le: LoreEntry) => {
     if (!open) return;
-    const done = completeLink(text, open.from, caret, le.title);
+    // A name more than one entry has is linked by id, so the link always reaches this one.
+    const shared = [...index.entries.values()].some((x) => x !== le && fold(x.title) === fold(le.title));
+    const done = completeLink(text, open.from, caret, shared ? `${le.id}|${le.title}` : le.title);
     setText(done.text, done.caret);
   };
   const tool = (t: (typeof TOOLS)[number]) => {
@@ -352,7 +354,7 @@ function Editor(p: EntryViewProps & { link: LinkTarget }) {
                   choose(o);
                 }}
               >
-                <b>{o.title}</b> <small>{KIND_WORD[o.kind]}</small>
+                <b>{o.title}</b> <small>{o.kind === 'person' && o.fields.Titles ? `${o.fields.Titles}, born ${o.from}` : KIND_WORD[o.kind]}</small>
               </li>
             ))}
           </ul>

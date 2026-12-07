@@ -136,10 +136,11 @@ function simBase(h: History): SimBase {
     add(p.id, 'person', p.idx, p.names, p.born, end);
     rel(p.id, p.father, 'parent', p.born);
     rel(p.id, p.mother, 'parent', p.born);
-    p.spouses.forEach((sp, i) => rel(p.id, sp, 'spouse', p.weds[i] ?? p.born, end));
-    rel(p.id, p.family, 'house', p.born, end);
-    rel(p.id, p.culture, 'culture', p.born, end);
-    rel(p.id, p.faith, 'faith', p.born, end);
+    // Kin, house, people and faith are facts of a life: they still hold after it ends.
+    p.spouses.forEach((sp, i) => rel(p.id, sp, 'spouse', p.weds[i] ?? p.born));
+    rel(p.id, p.family, 'house', p.born);
+    rel(p.id, p.culture, 'culture', p.born);
+    rel(p.id, p.faith, 'faith', p.born);
     rel(p.id, p.bornAt, 'born at', p.born);
     spans(p.homeT, end, (v, a, b) => v >= 0 && rel(p.id, h.settlements[v]?.id, 'at', a, b));
     for (const r of p.roles) {

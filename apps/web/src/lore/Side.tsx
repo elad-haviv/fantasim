@@ -57,8 +57,13 @@ function Details(p: SidePanelProps & { entry: LoreEntry }) {
     <>
       <section className="lore-section">
         <h3>Where</h3>
-        <Locator terrain={H.terrain} at={!later && e.at && e.at.body === index.body ? e.at : null} />
-        {later ? <p className="lore-quiet">Not yet in the world.</p> : !e.at ? <p className="lore-quiet">It has no place on the map.</p> : null}
+        {later ? (
+          <p className="lore-quiet">Not yet in the world in year {index.year}.</p>
+        ) : e.at && e.at.body === index.body ? (
+          <Locator terrain={H.terrain} at={e.at} />
+        ) : (
+          <p className="lore-quiet">It has no place on the map. Open in Map works for entries with a place.</p>
+        )}
       </section>
       {!later && <Fields {...p} />}
       <Tags {...p} />
