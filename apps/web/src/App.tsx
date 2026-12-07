@@ -12,6 +12,8 @@ import { HistoryLegend } from './history/HistoryLegend';
 import { TimeBar } from './history/TimeBar';
 import { HISTORY_OVERLAYS, OVERLAY_INFO, cellData, isHistoryOverlay, type HistoryOverlay } from './history/cellData';
 import { Narrative } from './narrative/Narrative';
+import { Lore } from './lore/Lore';
+import type { LoreEntry } from './lore/types';
 import { HistoryContext, SPEEDS, STEPS, useHistoryEngine } from './history/useHistory';
 import { startPoints, startRefusal } from './history/starts';
 import type { FrameHost } from './record/frame';
@@ -32,7 +34,7 @@ const RecordPanel = lazy(() => import('./record/RecordPanel').then((m) => ({ def
 
 /** What can be laid over the map: the land's own overlays, and the history's, which follow the year. */
 type Overlay = 'none' | 'height' | 'biome' | 'water' | HistoryOverlay;
-type Workspace = 'map' | 'narrative';
+type Workspace = 'map' | 'lore' | 'narrative';
 
 interface Prefs {
   /** Which workspace fills the screen. */
@@ -105,11 +107,13 @@ const KEYS: [string, string][] = [
   ['Space', 'Play or pause the history'],
   [',  .', 'Step the year back or forward'],
   ['Home  End', 'First or last year of the history'],
-  ['1  3', 'Map or Narrative workspace'],
+  ['1  2  3', 'Map, Lore or Narrative workspace'],
+  ['/', 'Search the encyclopaedia (Lore)'],
   ['Shift R', 'Record an animation of the years'],
   ['R', 'Reroll the planet'],
   ['F2', 'Rename the layer whose name has the focus'],
-  ['[', 'Hide or show the settings'],
+  ['[', 'Hide or show the settings; in Lore, the folders'],
+  [']', 'In Lore, hide or show the details column'],
   ['U', 'Open or close the Universe list'],
   ['Ctrl Z', 'Undo'],
   ['Ctrl Shift Z', 'Redo'],
@@ -173,7 +177,7 @@ export function App() {
     // Kept from an earlier visit, so checked: a value this version does not know falls back to its default.
     return {
       ...p,
-      workspace: p.workspace === 'narrative' ? 'narrative' : 'map',
+      workspace: p.workspace === 'narrative' || p.workspace === 'lore' ? p.workspace : 'map',
       overlay: ALL_OVERLAYS.includes(p.overlay) ? p.overlay : 'none',
       speed: (SPEEDS as readonly number[]).includes(p.speed) ? p.speed : DEFAULT_PREFS.speed,
       step: (STEPS as readonly number[]).includes(p.step) ? p.step : DEFAULT_PREFS.step,
@@ -198,6 +202,9 @@ export function App() {
   const keysSheet = useRef<HTMLDivElement>(null);
   // The universe browser takes the place of the settings panel; `universe` is the node it shows the details of.
   const [universe, setUniverse] = useState<string | null>(null);
+  // The entry open in Lore. It follows the selection on the map and in the Narrative, and leads it for things of the history.
+  const [loreSel, setLoreSel] = useState<string | null>(null);
+  const [loreFocus, setLoreFocus] = useState(0);
   const here = currentRef(world);
   const body = here.body;
   const packed = useMemo(() => packStack(body), [body]);
@@ -408,6 +415,59 @@ export function App() {
     },
     [deselectMark, selectEntity],
   );
+  // One selection across the workspaces: what is picked on the map or in the Narrative is the entry open in Lore.
+  useEffect(() => {
+    if (H.selected) setLoreSel(H.selected);
+  }, [H.selected]);
+  useEffect(() => {
+    if (markSelected) setLoreSel(`mark:${markSelected}`);
+  }, [markSelected]);
+  const selectLore = useCallback(
+    (id: string | null) => {
+      setLoreSel(id);
+      const sim = id && H.history?.index[id] ? id : null;
+      if (sim) openEntity(sim);
+      else {
+        selectEntity(null);
+        if (!id?.startsWith('mark:')) deselectMark();
+      }
+    },
+    [H.history, openEntity, selectEntity, deselectMark],
+  );
+  const openInLore = useCallback(
+    (id: string) => {
+      setLoreSel(id);
+      setPrefs({ workspace: 'lore' });
+    },
+    [setPrefs],
+  );
+  const openLoreInMap = useCallback(
+    (e: LoreEntry) => {
+      if (e.kind === 'planet' || e.kind === 'moon' || e.kind === 'plane') {
+        nudgeWorld(selectBody(world, e.id));
+        setUniverse(null);
+        setPrefs({ workspace: 'map' });
+        return;
+      }
+      if (e.kind === 'system') {
+        setUniverse(e.id);
+        setPrefs({ workspace: 'map' });
+        return;
+      }
+      if (e.id.startsWith('mark:')) {
+        const item = marks.data.items.find((m) => `mark:${m.id}` === e.id);
+        setPrefs({ workspace: 'map' });
+        setUniverse(null);
+        if (item) marks.open(item);
+        return;
+      }
+      if (H.history?.index[e.id]) openEntity(e.id);
+      if (e.at) H.focusOnMap({ lon: e.at.lon, lat: e.at.lat }, { zoom: 3 });
+      else setPrefs({ workspace: 'map' });
+      setUniverse(null);
+    },
+    [world, nudgeWorld, setPrefs, marks, H, openEntity],
+  );
   // A click on the land, with an overlay of owners on: whoever holds that cell.
   const openCell = useCallback(
     (cell: number) => {
@@ -558,7 +618,14 @@ export function App() {
           return hist.setYear(e.key === 'Home' ? hist.span.from : hist.span.done);
         }
       }
-      if (e.key === '1' || e.key === '3') return e.preventDefault(), setPrefs({ workspace: e.key === '1' ? 'map' : 'narrative' });
+      if (e.key === '1' || e.key === '2' || e.key === '3') return e.preventDefault(), setPrefs({ workspace: e.key === '1' ? 'map' : e.key === '2' ? 'lore' : 'narrative' });
+      // "/" opens the encyclopaedia's search from any workspace.
+      if (e.key === '/') {
+        e.preventDefault();
+        setPrefs({ workspace: 'lore' });
+        setLoreFocus((n) => n + 1);
+        return;
+      }
       if (p.workspace !== 'map') {
         // The map is not on show: its keys wait.
         if (e.key === '?') setKeysOpen(true);
@@ -602,6 +669,7 @@ export function App() {
   const stats = building ? undefined : terrain?.stats;
 
   const narrative = prefs.workspace === 'narrative';
+  const lore = prefs.workspace === 'lore';
   // The Universe list sits beside the map, so opening it, or a place in it, from another workspace goes to the map.
   const openUniverse = (node: string | null) => {
     setUniverse(node);
@@ -624,10 +692,10 @@ export function App() {
         <Segmented
           label="Workspace"
           value={prefs.workspace as Workspace | 'lore'}
-          onChange={(w) => w !== 'lore' && setPrefs({ workspace: w })}
+          onChange={(w) => setPrefs({ workspace: w })}
           options={[
             { value: 'map', label: 'Map', title: 'The map fills the screen (1)' },
-            { value: 'lore', label: 'Lore', disabled: true, title: 'The encyclopaedia arrives in a later milestone' },
+            { value: 'lore', label: 'Lore', title: 'The encyclopaedia fills the screen (2)' },
             { value: 'narrative', label: 'Narrative', title: 'The chronicle of the history fills the screen (3)' },
           ]}
         />
@@ -635,8 +703,8 @@ export function App() {
         <button
           type="button"
           className="universe-toggle"
-          aria-pressed={universeNode !== null && !narrative}
-          onClick={() => openUniverse(universeNode === null || narrative ? (universeNode ?? body.id) : null)}
+          aria-pressed={universeNode !== null && prefs.workspace === 'map'}
+          onClick={() => openUniverse(universeNode === null || prefs.workspace !== 'map' ? (universeNode ?? body.id) : null)}
           title="Every star system, planet, moon and plane in this world (U)"
         >
           Universe
@@ -685,6 +753,7 @@ export function App() {
             year={H.year}
             onYear={H.setYear}
             running={H.running}
+            onOpenInLore={openInLore}
             onShowOnMap={(t) => {
               if (t.entityId) H.select(t.entityId);
               if (t.cell !== undefined) H.focusOnMap(t.cell);
@@ -693,8 +762,23 @@ export function App() {
           />
         </div>
       )}
+      {lore && (
+        <div className="lore-slot" inert={recording}>
+          <Lore
+            world={world}
+            onWorld={setWorld}
+            onUndo={undo}
+            onRedo={redo}
+            selected={loreSel}
+            onSelect={selectLore}
+            onOpenInMap={openLoreInMap}
+            say={say}
+            searchFocus={loreFocus}
+          />
+        </div>
+      )}
       {/* The map stays in the page while another workspace is on show, so its shader is not built twice. */}
-      <div className="main" hidden={narrative} inert={recording}>
+      <div className="main" hidden={narrative || lore} inert={recording}>
         {universeNode !== null ? (
           <UniverseBrowser
             world={world}
@@ -903,7 +987,7 @@ export function App() {
 
           {!fatal && <ToolStrip tool={marks.tool} onTool={marks.setTool} />}
           {!fatal && <ToolHint tool={marks.tool} draft={marks.draft} onFinish={marks.finish} onCancel={marks.cancel} />}
-          {H.selected && !marks.selected && <EntityCard onClose={() => H.select(null)} />}
+          {H.selected && !marks.selected && <EntityCard onClose={() => H.select(null)} onOpenInLore={openInLore} />}
           {marks.selected && (
             <MarkCard
               item={marks.selected}
@@ -984,7 +1068,7 @@ export function App() {
                 </span>
               )}
             </>
-          ) : narrative ? null : (
+          ) : narrative || lore ? null : (
             <span className="quiet">Point at the map to read a place.</span>
           )}
         </div>
