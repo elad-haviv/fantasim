@@ -1,3 +1,4 @@
+import { drawPreview } from './preview';
 import { useEffect, useRef, useState } from 'react';
 import {
   insertPoint, lonLatToXYZ, moveAnnotation, movePoint, visibleAnnotations, xyzToLonLat,
@@ -201,6 +202,8 @@ export function MapView(props: MapProps) {
   dirty.current = true; // any new prop means a new frame
   const renderer = useRef<MapRenderer | null>(null);
   const [preparing, setPreparing] = useState(true);
+  /** True while the rough preview stands in for the map. */
+  const [roughShown, setRough] = useState(false);
   const frame = useRef<Frame | null>(null);
   const lastTouch = useRef(0);
   const scene = useRef<Scene>(EMPTY_SCENE);
@@ -240,6 +243,8 @@ export function MapView(props: MapProps) {
     const ctx = ink.getContext('2d')!;
     let raf = 0;
     let built = false;
+    let rough = false;
+    const holdUntil = performance.now() + (Number(new URLSearchParams(location.search).get('holdshader')) || 0);
     let quality = 1;
     let wasMoving = false;
     let prev = 0;
@@ -331,13 +336,35 @@ export function MapView(props: MapProps) {
       if (!built) {
         // The shader is still being built. The page stays live meanwhile; the first picture follows when it is done.
         try {
-          if (!R.ready()) return;
+          // ?holdshader=5000 in the address keeps the preview up for that many milliseconds, to look at it on a fast machine.
+          if (now < holdUntil || !R.ready()) {
+            // Meanwhile a rough picture from the worker's cells, so the planet is on screen within a second.
+            const p = live.current;
+            const w = el.clientWidth, h = el.clientHeight;
+            if (dirty.current && p.terrain && w > 1 && h > 1) {
+              dirty.current = false;
+              const dpr = Math.min(window.devicePixelRatio || 1, 2);
+              if (ink.width !== Math.round(w * dpr) || ink.height !== Math.round(h * dpr)) {
+                ink.width = Math.round(w * dpr);
+                ink.height = Math.round(h * dpr);
+              }
+              const F = makeFrame(p.view, w, h, PAD);
+              frame.current = F;
+              ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+              ctx.clearRect(0, 0, w, h);
+              drawPreview(ctx, F, p.terrain, w, h, p.style === 'satellite');
+              if (p.rivers) drawRivers(ctx, F, p.terrain, p.view.zoom, INKS[p.style].river);
+              if (!rough) setRough((rough = true));
+            }
+            return;
+          }
         } catch (err) {
           cancelAnimationFrame(raf);
           live.current.onError(err instanceof Error ? err.message : String(err));
           return;
         }
         built = true;
+        dirty.current = true;
         renderer.current = R;
         setPreparing(false);
         R.onLoad();
@@ -695,7 +722,11 @@ export function MapView(props: MapProps) {
           ))}
         </div>
       )}
-      {preparing && <div className="map-wait" role="status">Preparing the map…</div>}
+      {preparing && (
+        <div className={'map-wait' + (roughShown ? ' rough' : '')} role="status">
+          <span>{roughShown ? 'A rough preview. The sharp map is being prepared…' : 'Preparing the map…'}</span>
+        </div>
+      )}
     </div>
   );
 }
