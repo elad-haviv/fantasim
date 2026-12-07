@@ -195,7 +195,7 @@ export function WorldGraph(props: WorldGraphProps) {
     const { w, h, dpr } = size.current;
     const { k, tx, ty } = view.current;
     const L = layout.current;
-    const { nodes, edges, adj, group } = model;
+    const { nodes, edges, adj, group, ended } = model;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = PAPER;
     ctx.fillRect(0, 0, w, h);
@@ -246,14 +246,15 @@ export function WorldGraph(props: WorldGraphProps) {
         if (!vis[i] || Number.isNaN(L.x[i]) || (pass === 1) !== lit.has(i)) continue;
         const x = sx(i), y = sy(i), r = radius(i);
         if (x < -r || y < -r || x > w + r || y > h + r) continue;
-        const key = (colourOf.get(group[i]) ?? OTHER) + '|' + (KIND_SHAPE[nodes[i].kind] ?? 'circle');
+        const key = (colourOf.get(group[i]) ?? OTHER) + '|' + (KIND_SHAPE[nodes[i].kind] ?? 'circle') + '|' + (ended[i] ? 1 : 0);
         (batches.get(key) ?? batches.set(key, []).get(key)!).push(i);
       }
-      ctx.globalAlpha = pass === 0 && dim ? 0.22 : 1;
       ctx.strokeStyle = PAPER;
       ctx.lineWidth = 1.2;
       for (const [key, list] of batches) {
-        const [colour, shape] = key.split('|') as [string, Shape];
+        const [colour, shape, gone] = key.split('|') as [string, Shape, string];
+        // An entry that has ended (only a local graph keeps them) is drawn faded.
+        ctx.globalAlpha = (pass === 0 && dim ? 0.22 : 1) * (gone === '1' ? 0.4 : 1);
         ctx.beginPath();
         for (const i of list) traceShape(ctx, shape, sx(i), sy(i), radius(i));
         ctx.fillStyle = colour;
@@ -297,7 +298,7 @@ export function WorldGraph(props: WorldGraphProps) {
       ctx.strokeStyle = PAPER;
       ctx.lineWidth = 4;
       ctx.strokeText(text, lx, ly);
-      ctx.fillStyle = '#2b2118';
+      ctx.fillStyle = ended[i] ? '#6f675b' : '#2b2118';
       ctx.fillText(text, lx, ly);
       return true;
     };
@@ -481,6 +482,7 @@ export function WorldGraph(props: WorldGraphProps) {
           </ul>
           {hidden.size > 0 && <button type="button" className="wg-showall" onClick={() => setHidden(new Set())}>Show all</button>}
           <p className="wg-key"><span><span className="wg-line" /> relation</span><span><span className="wg-line wg-dash" /> link in text</span></p>
+          {model.ended.some(Boolean) && <p className="wg-key"><span><span className="wg-faded" aria-hidden="true" /> faded: ended by {index.year}</span></p>}
         </aside>
       </div>
     </div>

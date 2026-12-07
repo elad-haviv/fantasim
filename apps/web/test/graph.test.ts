@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { cleanSim, newBody } from '@fantasim/core';
+import { cleanSim, newBody, newWorld } from '@fantasim/core';
 import { createHistory, runTo, type History } from '@fantasim/sim';
 import { buildTerrain } from '@fantasim/terrain';
 import { fakeIndex } from '../src/graph/fake';
 import { ForceLayout } from '../src/graph/layout';
 import { buildModel, existsIn, searchEntries } from '../src/graph/model';
+import { buildLoreIndex } from '../src/lore';
 
 const terrain = buildTerrain({ ...newBody('Continents', 7341), cells: 4000 });
 const h: History = runTo(createHistory(terrain, cleanSim({ seed: 11, peoples: 3, runTo: 500 })), terrain, 500);
@@ -32,6 +33,44 @@ describe('graph model', () => {
     const at = one.nodes.findIndex((n) => n.id === state.id);
     // At depth one, every other node is a neighbour of the focus.
     expect(one.adj[at].length).toBe(one.nodes.length - 1);
+  });
+
+  it('keeps the focus and its ended neighbours in a local graph, marked as ended', () => {
+    const ix = buildLoreIndex(newWorld(), h, 500);
+    const dead = h.people.filter((p) => p.died !== null && p.died < 500 && p.father && p.spouses.length).slice(0, 30);
+    expect(dead.length).toBeGreaterThan(5);
+    for (const p of dead) {
+      const m = buildModel(ix, 'kind', { focus: p.id, depth: 1 });
+      const at = m.nodes.findIndex((n) => n.id === p.id);
+      expect(at, p.id).toBeGreaterThanOrEqual(0);
+      expect(m.ended[at]).toBe(true);
+      expect(m.adj[at].length).toBeGreaterThan(0);
+      // The parent is there, alive or dead, as on the Relations tab.
+      expect(m.nodes.some((n) => n.id === p.father)).toBe(true);
+    }
+    const war = h.wars.find((w) => w.end !== null && w.end < 500)!;
+    const wm = buildModel(ix, 'kind', { focus: war.id, depth: 1 });
+    expect(wm.nodes.some((n) => n.id === war.id)).toBe(true);
+    // The world graph still shows only what is there in the year.
+    const world = buildModel(ix, 'kind');
+    expect(world.ended.every((x) => !x)).toBe(true);
+  });
+
+  it('colours rulers and residents by their state, and states by their culture', () => {
+    const ix = buildLoreIndex(newWorld(), h, 500);
+    const byState = buildModel(ix, 'state');
+    const kindOf = (k: string) => ix.entries.get(k)?.kind;
+    const people = byState.nodes.map((n, i) => [n, byState.group[i]] as const).filter(([n]) => n.kind === 'person');
+    const rulers = h.states.filter((s) => s.ended === null).map((s) => h.people[s.rulerT[s.rulerT.length - 1]]?.id).filter(Boolean);
+    for (const r of rulers) {
+      const i = byState.nodes.findIndex((n) => n.id === r);
+      if (i >= 0) expect(kindOf(byState.group[i])).toBe('state');
+    }
+    expect(people.filter(([, g]) => kindOf(g) === 'state').length / people.length).toBeGreaterThan(0.8);
+    const byCulture = buildModel(ix, 'culture');
+    const states = byCulture.nodes.map((n, i) => [n, byCulture.group[i]] as const).filter(([n]) => n.kind === 'state');
+    expect(states.length).toBeGreaterThan(0);
+    for (const [, g] of states) expect(kindOf(g)).toBe('culture');
   });
 
   it('groups by culture and state through relations, with a legend that adds up', () => {
