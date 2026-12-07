@@ -155,7 +155,7 @@ function Article(p: EntryViewProps & { link: LinkTarget; later: boolean }) {
       )}
       {e.summary && (
         <p className="lore-summary">
-          <span className="lore-label">{e.kind === 'note' || e.missing ? 'Note' : 'From the simulation'}</span> {e.summary}
+          <span className="lore-label">{e.kind === 'note' || e.missing ? 'Note' : e.id.startsWith('mark:') ? 'On the map' : ['system', 'planet', 'moon', 'plane'].includes(e.kind) ? 'In the universe' : 'From the simulation'}</span> {e.summary}
         </p>
       )}
       {p.editing ? (

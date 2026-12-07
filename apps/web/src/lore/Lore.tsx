@@ -89,6 +89,8 @@ function loadPrefs(): Prefs {
 }
 
 const now = () => new Date().toISOString();
+/** The last press of "/" the search box answered. */
+let searchHandled = 0;
 const FOLDER_SHOWN = 150;
 
 export function Lore(props: LoreProps) {
@@ -115,7 +117,9 @@ export function Lore(props: LoreProps) {
 
   // "/" from anywhere brings the search box.
   useEffect(() => {
-    if (!props.searchFocus) return;
+    // Only a new press: coming back to Lore later does not take the focus again.
+    if (props.searchFocus === searchHandled) return;
+    searchHandled = props.searchFocus;
     setPrefs({ tree: true });
     requestAnimationFrame(() => {
       searchBox.current?.focus();
@@ -301,7 +305,7 @@ export function Lore(props: LoreProps) {
               Graph
             </button>
           </div>
-          <span className="lore-year">Year {year}</span>
+          {index.hasHistory && <span className="lore-year">Year {year}</span>}
         </div>
         {prefs.view === 'graph' && props.graph ? (
           <div className="lore-graph-slot">{props.graph(slot)}</div>
